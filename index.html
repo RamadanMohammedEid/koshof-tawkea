@@ -512,7 +512,26 @@ function toast(msg,o={}){const box=$('#toasts');if(!box)return;const t=document.
 /* ============ derived data ============ */
 const cById=id=>S.committees.find(c=>c.id===id);
 const unassigned=()=>S.students.filter(s=>!s.cid||!cById(s.cid));
+/* ===== ترتيب ذكي حسب نوع الطالب: مستجد ← باقي ← فرصة أولى ← فرصة ثانية / من الخارج ===== */
+const ST_NAMES=['مستجد','باقي','فرصة أولى','فرصة ثانية / من الخارج','غير محدد'];
+/* يقرأ أي صيغة مكتوبة (همزات، تاء مربوطة، أرقام عربية، "فرصة 2"، "الفرصة الثانية"، "باقي للإعادة"، "طالب من الخارج"...) ويرجع 0..3 أو -1 لو مش مفهوم */
+function stCatOf(txt){
+  const t=toWest(norm(txt)).replace(/[^\u0621-\u064A0-9a-zA-Z\s]/g,' ').replace(/\s+/g,' ').trim();
+  if(!t)return -1;
+  if(/خارج/.test(t))return 3;
+  if(/فرص/.test(t)){
+    if(/ثان|ثالث|اخير|(^|[^0-9])[23]([^0-9]|$)/.test(t))return 3;
+    return 2;}
+  if(/مستجد|جديد|مستحدث/.test(t))return 0;
+  if(/باقي|متبقي|اعاد|معيد/.test(t))return 1;
+  return -1;}
+/* الأولوية: عمود الحالة، وإن لم يكن مفهوماً فالتصنيف ثم الملاحظات */
+function stRank(s){for(const v of [s.status,s.cls,s.note]){const c=stCatOf(v);if(c>=0)return c;}return 4;}
+const stCmp=(a,b)=>stRank(a)-stRank(b)||arCmp(a.name,b.name)||String(a.code||'').localeCompare(String(b.code||''),'en',{numeric:true});
+function stSummary(list){const n=[0,0,0,0,0];list.forEach(s=>n[stRank(s)]++);
+  return n.map((c,i)=>c?ST_NAMES[i]+' '+c:'').filter(Boolean).join(' · ')||'—';}
 function sortedStudents(list,order){
+  if(order==='status')return list.slice().sort(stCmp);
   const a=list.slice();
   if(order==='alpha')a.sort((x,y)=>arCmp(x.name,y.name));
   else if(order==='code')a.sort((x,y)=>String(x.code||'').localeCompare(String(y.code||''),'en',{numeric:true}));
@@ -684,7 +703,7 @@ function sampleStudents(n=64){
   const out=[];let seed=7;const rnd=m=>{seed=(seed*9301+49297)%233280;return Math.floor(seed/233280*m);};
   const seen=new Set();
   while(out.length<n){const first=(rnd(2)?m:f)[rnd(16)];const nm=`${first} ${mid[rnd(12)]} ${mid[rnd(12)]} ${last[rnd(12)]}`;if(seen.has(nm))continue;seen.add(nm);
-    out.push({id:uid(),name:nm,code:String(202400100+out.length*7),nid:'',seat:'',level:'الثاني',status:rnd(9)?'مستجد':'باقي للاعادة',note:'',cid:null});}
+    out.push({id:uid(),name:nm,code:String(202400100+out.length*7),nid:'',seat:'',level:'الثاني',status:['مستجد','مستجد','مستجد','مستجد','باقي للاعادة','فرصة أولى','فرصة ثانية','من الخارج'][rnd(8)],note:'',cid:null});}
   return out.sort((a,b)=>arCmp(a.name,b.name));}
 
 /* ============ event registries ============ */
@@ -845,24 +864,24 @@ function renderStudents(v){
     <div class="search">${ico('search')}<input type="search" id="stQ" data-in="stq" placeholder="بحث بالاسم أو الكود أو رقم الجلوس" value="${esc(S.ui.q)}" aria-label="بحث"></div>
     <select data-ch="stfilter" style="width:auto" aria-label="تصفية"><option value="all">كل الطلاب</option><option value="none" ${S.ui.filter==='none'?'selected':''}>غير الموزعين</option>
       <option value="dup" ${S.ui.filter==='dup'?'selected':''}>تكرار محتمل (${di.bad.size+di.seatBad.size})</option>${S.committees.map(c=>`<option value="c:${c.id}" ${S.ui.filter==='c:'+c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select>
-    <select data-ch="stsort" style="width:auto" aria-label="ترتيب"><option value="">ترتيب القائمة…</option><option value="alpha">أبجدي بالاسم</option><option value="code">بالكود</option><option value="seat">برقم الجلوس</option><option value="status">بالحالة (مستجد ثم باقي)</option></select>
+    <select data-ch="stsort" style="width:auto" aria-label="ترتيب"><option value="">ترتيب القائمة…</option><option value="alpha">أبجدي بالاسم</option><option value="code">بالكود</option><option value="seat">برقم الجلوس</option><option value="status">بالحالة (مستجد ← باقي ← فرصة أولى ← فرصة ثانية / من الخارج)</option></select>
     <span class="grow"></span>
     <button class="btn primary" data-act="addStudent">${ico('plus')}طالب</button><button class="btn" data-act="paste">${ico('clip')}لصق أسماء</button>
     <button class="btn" data-act="dedupeAll">${ico('wand')}حذف المكرر</button></div>
    ${nsel?`<div class="toolbar"><span class="pill ok">محدد: <b class="tnum">${nsel}</b></span>
      <select data-ch="selmove" style="width:auto"><option value="">نقل المحدد إلى لجنة…</option>${S.committees.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}<option value="-">— إلغاء التوزيع —</option></select>
      <button class="btn sm" data-act="selClearSeat">مسح أرقام الجلوس</button><button class="btn sm danger" data-act="selDelete">${ico('trash')}حذف المحدد</button><button class="btn sm ghost" data-act="selNone">إلغاء التحديد</button></div>`:''}
-   <div class="tablewrap"><table class="st"><thead><tr><th class="sel"><input type="checkbox" data-ch="selall" aria-label="تحديد الكل" ${nsel&&list.every(s=>S.ui.sel.has(s.id))?'checked':''}></th><th>م</th><th style="min-width:260px">الاسم</th><th style="width:130px">الكود</th><th style="width:100px">رقم الجلوس</th><th style="width:150px">اللجنة</th><th style="width:120px">الحالة</th><th style="width:150px">ملاحظات</th><th></th></tr></thead><tbody>
+   <datalist id="stStatusList"><option value="مستجد"><option value="باقي"><option value="فرصة أولى"><option value="فرصة ثانية"><option value="من الخارج"></datalist><div class="tablewrap"><table class="st"><thead><tr><th class="sel"><input type="checkbox" data-ch="selall" aria-label="تحديد الكل" ${nsel&&list.every(s=>S.ui.sel.has(s.id))?'checked':''}></th><th>م</th><th style="min-width:260px">الاسم</th><th style="width:130px">الكود</th><th style="width:100px">رقم الجلوس</th><th style="width:150px">اللجنة</th><th style="width:120px">الحالة</th><th style="width:150px">ملاحظات</th><th></th></tr></thead><tbody>
     ${list.map(s=>`<tr data-id="${s.id}" class="${di.bad.has(s.id)?'dup':''}"><td class="sel"><input type="checkbox" data-ch="sel" ${S.ui.sel.has(s.id)?'checked':''} aria-label="تحديد"></td><td class="i tnum">${idx.get(s.id)}</td>
      <td><input class="cell" data-ch="f" data-f="name" value="${esc(s.name)}" aria-label="الاسم"></td>
      <td><input class="cell tnum" data-ch="f" data-f="code" value="${esc(s.code)}" aria-label="الكود"></td>
      <td><input class="cell tnum ${di.seatBad.has(s.id)?'dupseat':''}" data-ch="f" data-f="seat" value="${esc(s.seat)}" aria-label="رقم الجلوس" ${di.seatBad.has(s.id)?'style="color:var(--danger);font-weight:800"':''}></td>
      <td><select class="cell" data-ch="f" data-f="cid" aria-label="اللجنة">${copts(s.cid)}</select></td>
-     <td><input class="cell" data-ch="f" data-f="status" value="${esc(s.status)}" aria-label="الحالة"></td>
+     <td><input class="cell" data-ch="f" data-f="status" list="stStatusList" value="${esc(s.status)}" aria-label="الحالة"></td>
      <td><input class="cell" data-ch="f" data-f="note" value="${esc(s.note)}" aria-label="ملاحظات"></td>
      <td><button class="btn ghost sm iconbtn" data-act="delStudent" aria-label="حذف" title="حذف">${ico('trash')}</button></td></tr>`).join('')||`<tr><td colspan="9" class="empty">لا نتائج مطابقة</td></tr>`}
    </tbody></table></div>
-   <p class="muted small" style="margin-top:8px">المعروض ${list.length} من ${S.students.length}. التعديل مباشر داخل الخلية ويُحفظ تلقائياً. الصفوف المظللة بالأصفر قد تكون مكررة.</p>`;
+   <p class="muted small" style="margin-top:8px">المعروض ${list.length} من ${S.students.length}. الحالات: ${stSummary(S.students)}. التعديل مباشر داخل الخلية ويُحفظ تلقائياً. الصفوف المظللة بالأصفر قد تكون مكررة.</p>`;
 }
 const rowId=el=>el.closest('tr').dataset.id;
 INP.stq=el=>{S.ui.q=el.value;const pos=el.selectionStart;renderStudents($('#view'));const n=$('#stQ');n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}};
@@ -871,7 +890,7 @@ CHG.stsort=el=>{const k=el.value;if(!k)return;mutate(()=>{
   if(k==='alpha')S.students.sort((a,b)=>arCmp(a.name,b.name));
   if(k==='code')S.students.sort((a,b)=>String(a.code).localeCompare(String(b.code),'en',{numeric:true}));
   if(k==='seat')S.students.sort((a,b)=>String(a.seat||'~').localeCompare(String(b.seat||'~'),'en',{numeric:true}));
-  if(k==='status')S.students.sort((a,b)=>(/باقي|باقى|اعاده|إعادة/.test(a.status)?1:0)-(/باقي|باقى|اعاده|إعادة/.test(b.status)?1:0)||arCmp(a.name,b.name));},'تم ترتيب القائمة');};
+  if(k==='status')S.students.sort(stCmp);},k==='status'?'تم الترتيب: '+stSummary(S.students):'تم ترتيب القائمة');};
 CHG.f=el=>{const s=S.students.find(x=>x.id===rowId(el));if(!s)return;const f=el.dataset.f;let val=f==='cid'?(el.value||null):clean(el.value);if(f==='seat')val=toWest(val);
   pushUndo();s[f]=val;save();if(f==='cid'){render();}else{$('#btnUndo').disabled=false;if(f==='seat')el.value=val;}};
 CHG.sel=el=>{const id=rowId(el);if(el.checked)S.ui.sel.add(id);else S.ui.sel.delete(id);render();};
@@ -911,7 +930,7 @@ function orderForSplit(list){
   const a=list.slice();
   if(S.ui.corder==='alpha')a.sort((x,y)=>arCmp(x.name,y.name));
   else if(S.ui.corder==='code')a.sort((x,y)=>String(x.code).localeCompare(String(y.code),'en',{numeric:true}));
-  else if(S.ui.corder==='status')a.sort((x,y)=>(/باقي|باقى|اعاده|إعادة/.test(x.status)?1:0)-(/باقي|باقى|اعاده|إعادة/.test(y.status)?1:0)||arCmp(x.name,y.name));
+  else if(S.ui.corder==='status')a.sort(stCmp);
   else if(S.ui.corder==='random'){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}}
   return a;}
 function applySplit(){
@@ -946,7 +965,7 @@ function renderCommittees(v){
     `<div class="grid2"><div class="field"><label for="cC">أقصى عدد في اللجنة</label><input id="cC" type="number" min="1" data-in="cCap" value="${u.cCap}"></div><div class="field"><label for="cP">اسم اللجنة</label><input id="cP" type="text" data-in="cPrefix" value="${esc(u.cPrefix)}"></div></div>
      <label class="chk"><input type="checkbox" data-ch="cbal" ${u.cbalanced?'checked':''}>توزيع متوازن (أعداد متقاربة)</label>`}
    ${parsed}${hint}
-   <div class="grid2"><div class="field"><label for="corder">ترتيب الطلاب قبل التوزيع</label><select id="corder" data-ch="corder"><option value="list" ${u.corder==='list'?'selected':''}>كما في القائمة</option><option value="alpha" ${u.corder==='alpha'?'selected':''}>أبجدي</option><option value="code" ${u.corder==='code'?'selected':''}>بالكود</option><option value="status" ${u.corder==='status'?'selected':''}>مستجد ثم باقي</option><option value="random" ${u.corder==='random'?'selected':''}>عشوائي</option></select></div>
+   <div class="grid2"><div class="field"><label for="corder">ترتيب الطلاب قبل التوزيع</label><select id="corder" data-ch="corder"><option value="list" ${u.corder==='list'?'selected':''}>كما في القائمة</option><option value="alpha" ${u.corder==='alpha'?'selected':''}>أبجدي</option><option value="code" ${u.corder==='code'?'selected':''}>بالكود</option><option value="status" ${u.corder==='status'?'selected':''}>مستجد ← باقي ← فرصة أولى ← فرصة ثانية / من الخارج</option><option value="random" ${u.corder==='random'?'selected':''}>عشوائي</option></select></div>
    <div class="field"><label for="cdist">طريقة التوزيع</label><select id="cdist" data-ch="cdist"><option value="seq" ${u.cdist==='seq'?'selected':''}>تتابعي (الأول للأولى…)</option><option value="rr" ${u.cdist==='rr'?'selected':''}>بالتبادل (دائري)</option></select></div></div>
    <div class="row-gap"><button class="btn primary" data-act="applySplit" ${spec.length?'':'disabled'}>${ico('check')}تطبيق التقسيم</button><button class="btn" data-act="addCommittee">${ico('plus')}لجنة فارغة</button>
    ${S.committees.length?`<button class="btn danger" data-act="clearSplit">${ico('trash')}مسح التقسيم</button>`:''}</div>
@@ -1003,7 +1022,7 @@ function renderSeats(v){
     <div class="field"><span class="lbl">طريقة الترقيم</span><div class="seg" role="group"><button data-act="smode" data-m="cont" aria-pressed="${c.mode==='cont'}">متصل عبر اللجان</button><button data-act="smode" data-m="restart" aria-pressed="${c.mode==='restart'}">كل لجنة من البداية</button><button data-act="smode" data-m="custom" aria-pressed="${c.mode==='custom'}">بداية مخصصة</button></div></div>
     ${c.mode==='custom'&&S.committees.length?`<div class="grid2">${groups.map(g=>`<div class="field"><label for="ps${g.c?g.c.id:'none'}">${esc(g.c?g.c.name:'غير موزعين')}</label><input id="ps${g.c?g.c.id:'none'}" type="number" data-ch="sper" data-k="${g.c?g.c.id:'none'}" value="${c.per[g.c?g.c.id:'none']??c.start}"></div>`).join('')}</div>
       <div class="row-gap"><span class="muted small">اقتراحات:</span><button class="chip" data-act="spreset" data-p="100">101، 201، 301…</button><button class="chip" data-act="spreset" data-p="1000">1001، 2001…</button></div>`:''}
-    <div class="field"><label for="sOrd">ترتيب الأسماء داخل اللجنة</label><select id="sOrd" data-ch="cfgorder"><option value="list" ${S.cfg.order==='list'?'selected':''}>كما في القائمة</option><option value="alpha" ${S.cfg.order==='alpha'?'selected':''}>أبجدي</option><option value="code" ${S.cfg.order==='code'?'selected':''}>بالكود</option></select></div>
+    <div class="field"><label for="sOrd">ترتيب الأسماء داخل اللجنة</label><select id="sOrd" data-ch="cfgorder"><option value="list" ${S.cfg.order==='list'?'selected':''}>كما في القائمة</option><option value="alpha" ${S.cfg.order==='alpha'?'selected':''}>أبجدي</option><option value="code" ${S.cfg.order==='code'?'selected':''}>بالكود</option><option value="status" ${S.cfg.order==='status'?'selected':''}>بالحالة: مستجد ← باقي ← فرصة أولى ← فرصة ثانية / من الخارج</option></select></div>
     <div class="row-gap"><button class="btn primary" data-act="assignSeats">${ico('wand')}ترقيم الآن</button><button class="btn" data-act="pasteSeats">${ico('clip')}لصق أرقام</button><button class="btn danger" data-act="clearSeats">مسح الأرقام</button></div>
     <p class="muted small">الأرقام الموجودة تُستبدل عند الضغط على "ترقيم الآن". يمكنك تعديل أي رقم يدوياً من تبويب الطلاب. ${withSeat?`الآن: <b>${withSeat}</b> طالب لديه رقم جلوس.`:''}</p>
     ${di.seatBad.size?`<div class="alert danger">${ico('warn')}<span>يوجد <b>${di.seatBad.size}</b> رقم جلوس مكرر. راجعها من تبويب الطلاب (تصفية: تكرار محتمل).</span></div>`:''}</div>
@@ -1193,12 +1212,12 @@ function renderSheets(v){
    ${c.doc==='cards'?`<details class="acc" open><summary>${ico('grid')}البطاقات</summary><div class="in">
      ${fS('cardsPer','عدد البطاقات في الصفحة',Object.keys(CARD_PRESETS).map(k=>[k,k+' بطاقات']))}${fT('cardsTitle','عنوان البطاقة','بطاقة رقم الجلوس')}
      ${fC('cShowPlace','اللجنة / المكان')}${fC('showCode','كود الطالب')}${fC('cShowInfo','سطر الامتحان (النوع، المادة، التاريخ، الوقت)')}${fC('cardsBreak','صفحة جديدة لكل لجنة')}${fC('showLogo','الشعار')}
-     ${fS('order','ترتيب الأسماء داخل اللجنة',[['list','كما في القائمة'],['alpha','أبجدي'],['code','بالكود'],['seat','برقم الجلوس']])}
+     ${fS('order','ترتيب الأسماء داخل اللجنة',[['list','كما في القائمة'],['alpha','أبجدي'],['code','بالكود'],['seat','برقم الجلوس'],['status','بالحالة (مستجد ← باقي ← فرصة أولى ← ثانية/خارج)']])}
      <div class="muted small">قصّ على الخطوط المنقطة. الشعار والاسم بيتظبطوا تلقائي حسب حجم البطاقة.</div></div></details>`:''}
    <details class="acc" ${c.doc==='cards'?'hidden':''}><summary>${ico('grid')}الأعمدة</summary><div class="in">
      ${c.doc==='grades'?`<div class="muted small" style="margin:2px 0 6px">أعمدة الدرجات (اترك العنوان فارغاً لإخفاء العمود، والدرجة النهائية اختيارية)</div>${GK.map(i=>`<div class="grid2">${fT('g'+i,'عمود '+i)}${fT('gm'+i,'الدرجة النهائية')}</div>`).join('')}${fT('gFoot','عناوين التوقيعات (افصل بفاصلة)')}`:''}${fC('showSeat','رقم الجلوس')}${fC('showCode','كود الطالب')}${fC('showAtt','عمود التوقيع بالحضور')}${fC('showDep','عمود التوقيع بالانصراف')}${fC('showNote','عمود ملاحظات')}
      <div class="grid2">${fT('attLabel','عنوان الحضور')}${fT('depLabel','عنوان الانصراف')}</div>${fT('noteLabel','عنوان الملاحظات')}
-     ${fS('order','ترتيب الأسماء داخل اللجنة',[['list','كما في القائمة'],['alpha','أبجدي'],['code','بالكود'],['seat','برقم الجلوس']])}
+     ${fS('order','ترتيب الأسماء داخل اللجنة',[['list','كما في القائمة'],['alpha','أبجدي'],['code','بالكود'],['seat','برقم الجلوس'],['status','بالحالة (مستجد ← باقي ← فرصة أولى ← ثانية/خارج)']])}
    </div></details>
    <details class="acc"><summary>${ico('sun')}الشكل والطباعة</summary><div class="in">
      <div class="field"><span class="lbl">الألوان</span><div class="seg"><button data-act="setcfg" data-k="theme" data-v="bw" aria-pressed="${c.theme==='bw'}">أبيض وأسود</button><button data-act="setcfg" data-k="theme" data-v="color" aria-pressed="${c.theme==='color'}">ملوّن</button></div></div>
