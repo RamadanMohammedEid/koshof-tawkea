@@ -487,6 +487,7 @@ const ICONS={
  warn:'<path d="M12 4l10 17H2z"/><path d="M12 10v5M12 18h.01"/>',
  check:'<path d="M5 12l5 5L20 7"/>',
  folder:'<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
+ cloud:'<path d="M7 18a4.5 4.5 0 01-.6-8.96A6 6 0 0118 10.5 3.75 3.75 0 0117.25 18z"/>',
 };
 const ico=n=>`<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]||''}</svg>`;
 
@@ -498,7 +499,7 @@ const DEF_CFG={univ:'جامعة بني سويف',college:'كلية تكنولو�
  showSeat:true,showCode:false,showNote:false,showAtt:true,showDep:true,attLabel:'التوقيع بالحضور',depLabel:'التوقيع بالانصراف',noteLabel:'ملاحظات',
  titleText:'',theme:'bw',orient:'portrait',fontPt:11,rowMode:'auto',rowH:8,maxRowH:9.5,blanks:0,showTotal:true,showLogo:true,showWm:true,showPg:true,showFoot:true,
  footLabels:'ملاحظ اللجنة، رئيس اللجنة',g1:'أعمال سنة 1',g2:'أعمال سنة 2',g3:'عملي',g4:'نظري',g5:'المجموع',gm1:'',gm2:'',gm3:'',gm4:'',gm5:'',cardsPer:8,cardsTitle:'',cShowPlace:true,cShowInfo:true,cardsBreak:true,gFoot:'المصحح، المراجع، رئيس الكنترول',zebra:true,order:'list',zoom:0,showNotice:false,showStNote:true,stNoteLabel:'تنويه',noticeWhen:'auto',noticeText:'تنويه: يضم هذا الكشف الطلبة الباقين وطلبة الفرصة الأولى والفرصة من الخارج (ماعدا المستجدين).'};
-const DEF_SEAT={start:1,step:1,prefix:'',mode:'cont',per:{},order:'sheet',scope:'all'};
+const DEF_SEAT={start:1,step:1,prefix:'',mode:'cont',per:{},order:'sheet',scope:'all',cloud:true,cloudKey:'',pubSig:''};
 const S={students:[],committees:[],cfg:{...DEF_CFG},seat:{...DEF_SEAT,per:{}},
  ui:{tab:'data',q:'',filter:'all',bsel:new Set(),sel:new Set(),cmode:'text',ctext:'',cN:3,cCap:40,cPrefix:'لجنة',corder:'list',cdist:'seq',cbalanced:true,
   seatPreview:true,wasLoaded:false},
@@ -541,7 +542,7 @@ function stCatOf(txt){
     if(/ثان|ثالث|اخير|(^|[^0-9])[23]([^0-9]|$)/.test(t))return 3;
     return 2;}
   if(/مستجد|جديد|مستحدث/.test(t))return 0;
-  if(/باقي|متبقي|اعاد|معيد/.test(t))return 1;
+  if(/باقي|متبقي|اعاد|معيد|محمل/.test(t))return 1;
   return -1;}
 /* الأولوية: عمود الحالة، وإن لم يكن مفهوماً فالتصنيف ثم الملاحظات */
 function stRank(s){for(const v of [s.status,s.cls,s.note]){const c=stCatOf(v);if(c>=0)return c;}return 4;}
@@ -1049,6 +1050,7 @@ function renderSeats(v){
       <div class="row-gap"><span class="muted small">اقتراحات:</span><button class="chip" data-act="spreset" data-p="100">101، 201، 301…</button><button class="chip" data-act="spreset" data-p="1000">1001، 2001…</button></div>`:''}
     <div class="field"><label for="sOrd">ترتيب الأسماء داخل اللجنة</label><select id="sOrd" data-ch="cfgorder"><option value="list" ${S.cfg.order==='list'?'selected':''}>كما في القائمة</option><option value="alpha" ${S.cfg.order==='alpha'?'selected':''}>أبجدي</option><option value="code" ${S.cfg.order==='code'?'selected':''}>بالكود</option><option value="status" ${S.cfg.order==='status'?'selected':''}>بالحالة: مستجد ← باقي ← فرصة أولى ← فرصة ثانية / من الخارج</option></select></div>
     <div class="row-gap"><button class="btn primary" data-act="assignSeats">${ico('wand')}ترقيم الآن</button><button class="btn" data-act="pasteSeats">${ico('clip')}لصق أرقام</button><button class="btn danger" data-act="clearSeats">مسح الأرقام</button></div>
+    ${cloudCard()}
     <p class="muted small">الأرقام الموجودة تُستبدل عند الضغط على "ترقيم الآن". يمكنك تعديل أي رقم يدوياً من تبويب الطلاب. ${withSeat?`الآن: <b>${withSeat}</b> طالب لديه رقم جلوس.`:''}</p>
     ${di.seatBad.size?`<div class="alert danger">${ico('warn')}<span>يوجد <b>${di.seatBad.size}</b> رقم جلوس مكرر. راجعها من تبويب الطلاب (تصفية: تكرار محتمل).</span></div>`:''}</div>
     <div class="card"><h3>${ico('users')}معاينة الأرقام</h3><div style="overflow:auto"><table class="mini"><thead><tr><th>اللجنة</th><th>العدد</th><th>الأرقام</th><th>أول اسم</th></tr></thead><tbody>
@@ -1063,7 +1065,7 @@ CHG.seatscope=el=>{S.seat.scope=['new','repeat','all'].includes(el.value)?el.val
 CHG.sper=el=>{S.seat.per[el.dataset.k]=+el.value||0;save();};
 CHG.cfgorder=el=>{S.cfg.order=el.value;save();render();};
 ACT.spreset=el=>{const p=+el.dataset.p;S.committees.forEach((c,i)=>{S.seat.per[c.id]=(i+1)*p+1;});S.seat.per.none=(S.committees.length+1)*p+1;save();render();};
-ACT.assignSeats=()=>mutate(()=>assignSeats(),'تم ترقيم الطلاب');
+ACT.assignSeats=()=>{mutate(()=>assignSeats(),'تم ترقيم الطلاب');cloudAuto();};
 ACT.clearSeats=()=>mutate(()=>{S.students.forEach(s=>s.seat='');},'تم مسح أرقام الجلوس');
 ACT.pasteSeats=()=>{S.ui.modal=null;openModal(`<header><h2>لصق أرقام الجلوس</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
  <div class="body"><p class="muted">الصق الأرقام (رقم في كل سطر). تُوزَّع بالترتيب على الطلاب كما تظهر في الكشوف (اللجنة الأولى ثم الثانية…).</p><textarea id="seatTa" rows="12" dir="ltr" placeholder="1001&#10;1002&#10;1003"></textarea></div>
@@ -1071,6 +1073,137 @@ ACT.pasteSeats=()=>{S.ui.modal=null;openModal(`<header><h2>لصق أرقام ا�
   const ta=$('#seatTa');ta.focus();ta.addEventListener('input',()=>{$('#seatCount').textContent=ta.value.split(/\r?\n/).filter(x=>x.trim()).length+' رقم / '+S.students.length+' طالب';});};
 ACT.doPasteSeats=()=>{const nums=toWest($('#seatTa').value).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!nums.length)return;
   let applied=0;mutate(()=>{let i=0;seatGroups().forEach(g=>g.list.forEach(s=>{if(i<nums.length)s.seat=nums[i++];}));applied=i;},null);toast(`تم تطبيق ${applied} رقم`+(applied<nums.length?` (زاد ${nums.length-applied} رقم عن عدد الطلاب)`:''),{undo:true});closeModal();};
+
+
+/* ============ CLOUD SEATS: أرقام المحملين من فرقتهم الأصلية ============
+   Firebase Realtime Database عبر REST مباشرة (بدون SDK = صفر KB إضافية).
+   الهيكل:  seats/{الدورة}/L{المستوى}/{كود الطالب} = رقم الجلوس   (للمستجدين فقط)
+   التوفير: النشر PATCH واحد لكل مستوى (دمج بدون قراءة) + تخطي النشر لو لم يتغير شيء (بصمة)،
+            والاستيراد = قراءة shallow (أسماء المستويات فقط) + المستويات ≥ مستوى الكشف فقط. */
+const FB_URL='https://koshof-tawkea-default-rtdb.firebaseio.com';
+const fbSafe=x=>toWest(String(x==null?'':x)).replace(/[.$#\[\]\/\s]/g,'');
+function lvKey(txt){const t=toWest(norm(txt));
+  for(const [k,n] of [['سادس',6],['خامس',5],['رابع',4],['ثالث',3],['ثان',2],['اول',1]])if(t.includes(k))return n;
+  const d=t.match(/[1-9]/);return d?+d[0]:0;}
+function autoTerm(){const c=S.cfg,t=norm(c.term||''),y=(toWest(c.year||'').match(/\d{4}/)||['0000'])[0];
+  return y+'-T'+(/صيف/.test(t)?'S':/ثان|2/.test(toWest(t))?'2':'1');}
+const cloudTerm=()=>fbSafe(clean(S.seat.cloudKey))||autoTerm();
+const stKeys=s=>[fbSafe(clean(s.code)),fbSafe(clean(s.nid))].filter(Boolean);
+async function fb(path,{method='GET',body,q=''}={}){
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),15000);
+  try{const r=await fetch(`${FB_URL}/${path}.json${q}`,{method,body:body==null?undefined:JSON.stringify(body),signal:ctl.signal});
+    if(!r.ok){const e=new Error('http'+r.status);e.code=r.status;throw e;}
+    return method==='GET'?await r.json():null;}
+  finally{clearTimeout(to);}}
+const hash32=str=>{let h=5381;for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))|0;return (h>>>0).toString(36);};
+
+function cloudPayload(){const by={};
+  S.students.forEach(s=>{if(stRank(s)!==0||!clean(s.seat))return;const k=stKeys(s)[0];if(!k)return;
+    const L=lvKey(s.level)||lvKey(S.cfg.level);if(!L)return;(by[L]=by[L]||{})[k]=clean(s.seat);});
+  return by;}
+/* force=true: ينشر دائماً (الزر اليدوي). غير ذلك: يتخطى لو البصمة لم تتغير. يرجع عدد الأرقام المنشورة أو -1 لو لم يتغير */
+async function cloudPublish(force){
+  const by=cloudPayload(),Ls=Object.keys(by),term=cloudTerm();
+  if(!Ls.length)return 0;
+  const sig=hash32(term+JSON.stringify(by));
+  if(!force&&sig===S.seat.pubSig)return -1;
+  let n=0;
+  for(const L of Ls){await fb(`seats/${term}/L${L}`,{method:'PATCH',body:by[L],q:'?print=silent'});n+=Object.keys(by[L]).length;}
+  S.seat.pubSig=sig;save();return n;}
+async function cloudFetch(){
+  const term=cloudTerm(),minL=lvKey(S.cfg.level)||1;
+  const idx=await fb(`seats/${term}`,{q:'?shallow=true'});
+  const out={};if(!idx)return out;
+  const Ls=Object.keys(idx).map(k=>+String(k).slice(1)).filter(n=>n>=minL);
+  await Promise.all(Ls.map(async L=>{out[L]=(await fb(`seats/${term}/L${L}`))||{};}));
+  return out;}
+function cloudMatch(levels){
+  const Ls=Object.keys(levels).map(Number).sort((a,b)=>b-a),res=[],miss=[];
+  S.students.forEach(s=>{const r=stRank(s);if(r<1||r>3)return;
+    const ks=stKeys(s);let hit=null;
+    for(const L of Ls){for(const k of ks){const v=levels[L][k];if(v!=null){hit={id:s.id,name:s.name,cur:clean(s.seat),L,seat:String(v)};break;}}if(hit)break;}
+    hit?res.push(hit):miss.push(s);});
+  const ids=new Set(res.map(h=>h.id)),others=new Set(S.students.filter(s=>!ids.has(s.id)&&clean(s.seat)).map(s=>clean(s.seat)));
+  const seen={};res.forEach(h=>{seen[h.seat]=(seen[h.seat]||0)+1;});
+  const clash=res.filter(h=>others.has(h.seat)||seen[h.seat]>1).length;
+  const per={};res.forEach(h=>{per[h.L]=(per[h.L]||0)+1;});
+  return{res,miss,clash,per,levels:Object.keys(levels).length};}
+
+function cloudCard(){
+  const pub=Object.values(cloudPayload()).reduce((a,o)=>a+Object.keys(o).length,0),nonNew=S.students.filter(s=>{const r=stRank(s);return r>=1&&r<=3;}).length,c=S.seat;
+  return`<div class="field" style="border:1px dashed var(--line,#cbd5e1);border-radius:12px;padding:10px 12px;display:grid;gap:8px"><span class="lbl">${ico('cloud')}أرقام المحملين والباقين للإعادة (سحابي)</span>
+    <div class="muted small">المستجد يأخذ رقمه من كشف فرقته ويُنشر مرة واحدة، والمحمل/الباقي يستورد رقمه من الفرقة المستجد فيها (الأعلى أولاً) بالكود أو الرقم القومي.</div>
+    <div class="grid2"><div class="field"><label for="cKey">مفتاح الدورة (تلقائي: ${esc(autoTerm())})</label><input id="cKey" type="text" dir="ltr" data-in="cKey" value="${esc(c.cloudKey||'')}" placeholder="${esc(autoTerm())}"></div>
+      <div class="field"><label>مستوى هذا الكشف</label><div class="muted" style="padding-top:8px">${lvKey(S.cfg.level)?'المستوى '+lvKey(S.cfg.level):'<b style="color:var(--danger)">غير محدد — اكتب المستوى في إعدادات الكشف</b>'}</div></div></div>
+    <label class="chk"><input type="checkbox" data-ch="cAuto" ${c.cloud!==false?'checked':''}>نشر أرقام المستجدين تلقائياً بعد "ترقيم الآن" (وعرض استيراد المحملين)</label>
+    <div class="row-gap"><button class="btn" data-act="cloudPublish" ${pub?'':'disabled'}>${ico('upload')}نشر أرقام المستجدين (${pub})</button>
+      <button class="btn primary" data-act="cloudImport" ${nonNew?'':'disabled'}>${ico('download')}استيراد أرقام الجلوس للمحملين (${nonNew})</button>
+      <button class="btn danger" data-act="cloudClean">${ico('trash')}تنظيف القاعدة</button></div></div>`;}
+INP.cKey=el=>{S.seat.cloudKey=el.value;S.seat.pubSig='';save();};
+CHG.cAuto=el=>{S.seat.cloud=el.checked;save();};
+CHG.cOver=el=>{S.ui.cloudOver=el.checked;};
+
+let _cbusy=false;
+ACT.cloudPublish=async()=>{if(_cbusy)return;_cbusy=true;
+  try{const n=await cloudPublish(true);toast(n?`☁ تم نشر ${n} رقم جلوس للمستجدين (${cloudTerm()})`:'لا يوجد مستجدون بأرقام جلوس ومستوى معروف للنشر');}
+  catch(e){cloudErr(e);}finally{_cbusy=false;}};
+ACT.cloudImport=()=>cloudImport(false);
+async function cloudAuto(){if(S.seat.cloud===false||_cbusy)return;_cbusy=true;
+  try{const n=await cloudPublish(false);if(n>0)toast(`☁ نُشر ${n} رقم جلوس للمستجدين`);
+    if(S.seat.scope!=='new'&&S.students.some(s=>{const r=stRank(s);return r>=1&&r<=3;})){_cbusy=false;await cloudImport(true);}}
+  catch(e){/* صامت: الترقيم المحلي لا يتأثر */}finally{_cbusy=false;}}
+const cloudHead=t=>`<header><h2>${t}</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>`;
+async function cloudImport(auto){
+  if(!auto)openModal(cloudHead('استيراد أرقام الجلوس للمحملين')+`<div class="body"><p class="muted">جارٍ الاتصال بقاعدة البيانات…</p></div>`);
+  let levels;try{levels=await cloudFetch();}catch(e){if(!auto)cloudErr(e);return;}
+  const m=S.ui.cloud=cloudMatch(levels);
+  if(auto&&!m.res.length)return;
+  if(S.ui.cloudOver===undefined)S.ui.cloudOver=true;
+  openModal(cloudHead('استيراد أرقام الجلوس للمحملين')+`<div class="body" style="display:grid;gap:10px">
+    ${m.res.length?`<div class="alert ok">${ico('check')}<span>تم العثور على أرقام <b>${m.res.length}</b> طالب من أصل <b>${m.res.length+m.miss.length}</b> غير مستجد.</span></div>`
+      :`<div class="alert warn">${ico('warn')}<span>${m.levels?'لا يوجد تطابق مع أي طالب.':'لا توجد أرقام منشورة لفرق أعلى أو مساوية لهذا المستوى في هذه الدورة ('+esc(cloudTerm())+'). انشر أرقام المستجدين من كشف الفرقة الأعلى أولاً.'}</span></div>`}
+    ${m.res.length?`<table class="mini"><thead><tr><th>الفرقة المصدر</th><th>العدد</th></tr></thead><tbody>${Object.keys(m.per).sort((a,b)=>b-a).map(L=>`<tr><td>المستوى ${L}</td><td class="tnum">${m.per[L]}</td></tr>`).join('')}</tbody></table>`:''}
+    ${m.clash?`<div class="alert danger">${ico('warn')}<span><b>${m.clash}</b> رقم مكرر مع أرقام أخرى في هذا الكشف — راجعها بعد التطبيق (تصفية: تكرار محتمل).</span></div>`:''}
+    ${m.miss.length?`<div class="muted small"><b>بدون رقم (${m.miss.length}):</b> ${m.miss.slice(0,12).map(s=>esc(s.name)).join('، ')}${m.miss.length>12?' …':''}<br>يحتاجون كوداً/رقماً قومياً مطابقاً في كشف فرقتهم، وأن تكون أرقام تلك الفرقة منشورة.</div>`:''}
+    <label class="chk"><input type="checkbox" data-ch="cOver" ${S.ui.cloudOver!==false?'checked':''}>استبدال أرقام الجلوس الحالية لهؤلاء الطلاب</label></div>
+    <footer><span class="muted">${esc(cloudTerm())}</span><span class="grow"></span><button class="btn" data-act="mclose">إلغاء</button><button class="btn primary" data-act="cloudApply" ${m.res.length?'':'disabled'}>تطبيق</button></footer>`);}
+ACT.cloudApply=()=>{const m=S.ui.cloud;if(!m)return;let n=0;const over=S.ui.cloudOver!==false;
+  mutate(()=>{const by=new Map(S.students.map(s=>[s.id,s]));m.res.forEach(h=>{const s=by.get(h.id);if(s&&(over||!clean(s.seat))){s.seat=h.seat;n++;}});},null);
+  closeModal();toast(`تم استيراد ${n} رقم جلوس للمحملين`,{undo:true});};
+function cloudErr(e){const perm=e&&(e.code===401||e.code===403);
+  openModal(cloudHead('تعذر الاتصال')+`<div class="body" style="display:grid;gap:10px">${perm
+   ?`<div class="alert danger">${ico('warn')}<span>القاعدة ترفض القراءة/الكتابة. افتح Firebase ← Realtime Database ← Rules والصق:</span></div><textarea rows="12" dir="ltr" readonly onfocus="this.select()">{
+  "rules": {
+    "seats": {
+      "$term": {
+        ".read": true,
+        ".write": true,
+        "$level": { "$k": { ".validate": "newData.isString() &amp;&amp; newData.val().length < 20" } }
+      }
+    }
+  }
+}</textarea>`
+   :`<div class="alert danger">${ico('warn')}<span>تعذر الوصول للقاعدة (${esc(e&&e.name==='AbortError'?'انتهت المهلة':(e&&e.message)||'خطأ شبكة')}). تأكد من الاتصال بالإنترنت وحاول مرة أخرى.</span></div>`}</div>
+   <footer><span class="grow"></span><button class="btn" data-act="mclose">إغلاق</button></footer>`);}
+
+
+/* ===== تنظيف القاعدة بعد انتهاء المرحلة: حذف دورات كاملة (طلب DELETE واحد لكل دورة، بدون تنزيل بيانات) ===== */
+ACT.cloudClean=async()=>{
+  openModal(cloudHead('تنظيف قاعدة البيانات')+`<div class="body"><p class="muted">جارٍ جلب الدورات المحفوظة…</p></div>`);
+  let idx;try{idx=await fb('seats',{q:'?shallow=true'});}catch(e){return cloudErr(e);}
+  const terms=Object.keys(idx||{}).sort().reverse(),cur=cloudTerm();
+  S.ui.cleanSel=new Set(terms.filter(t=>t!==cur));
+  openModal(cloudHead('تنظيف قاعدة البيانات')+`<div class="body" style="display:grid;gap:8px">${terms.length
+    ?`<p class="muted small">اختر الدورات المنتهية لحذف أرقام جلوسها نهائياً. الدورة الحالية غير محددة افتراضياً.</p>`
+      +terms.map(t=>`<label class="chk"><input type="checkbox" data-ch="cSel" value="${esc(t)}" ${t===cur?'':'checked'}><span dir="ltr">${esc(t)}</span>${t===cur?'<span class="sbadge">الحالية</span>':''}</label>`).join('')
+    :`<div class="alert ok">${ico('check')}<span>القاعدة نظيفة، لا توجد أرقام محفوظة.</span></div>`}</div>
+    <footer><span class="grow"></span><button class="btn" data-act="mclose">إغلاق</button>${terms.length?`<button class="btn danger" data-act="cloudDoClean">${ico('trash')}حذف المحدد</button>`:''}</footer>`);};
+CHG.cSel=el=>{el.checked?S.ui.cleanSel.add(el.value):S.ui.cleanSel.delete(el.value);};
+ACT.cloudDoClean=async()=>{const sel=[...(S.ui.cleanSel||[])];if(!sel.length)return toast('لم يتم تحديد أي دورة');
+  if(!confirm('سيتم حذف أرقام جلوس '+sel.length+' دورة نهائياً من القاعدة ولا يمكن التراجع. متابعة؟'))return;
+  try{for(const t of sel)await fb('seats/'+t,{method:'DELETE',q:'?print=silent'});
+    S.seat.pubSig='';save();closeModal();toast(`☁ تم حذف ${sel.length} دورة من القاعدة`);}
+  catch(e){cloudErr(e);}};
 
 /* ============ SHEETS: settings + engine ============ */
 const MM=96/25.4;
