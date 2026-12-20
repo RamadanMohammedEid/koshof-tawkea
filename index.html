@@ -708,6 +708,7 @@ function applyImport(){
   S.srcs.forEach(src=>{if(src.kind==='A')src.courses.forEach(c=>c.on=false);});imp.facets={};
   save();closeModal();S.ui.tab='students';render();
   toast(`تم استيراد ${list.length} طالب`+(removed?` وحذف ${removed} مكرر`:''),{undo:true});
+  cloudAutoFill();
   return true;}
 
 function applyProject(o){
@@ -1089,6 +1090,13 @@ function autoTerm(){const c=S.cfg,t=norm(c.term||''),y=(toWest(c.year||'').match
   return y+'-T'+(/صيف/.test(t)?'S':/ثان|2/.test(toWest(t))?'2':'1');}
 const cloudTerm=()=>fbSafe(clean(S.seat.cloudKey))||autoTerm();
 const stKeys=s=>[fbSafe(clean(s.code)),fbSafe(clean(s.nid))].filter(Boolean);
+/* مطابقة بالاسم (احتياطي لو لا كود ولا رقم قومي مطابق). الاسم يُطبَّع (تشكيل/همزات/ة-ه/ى-ي/مسافات/رموز)
+   فيتطابق "عبد الرحمن" مع "عبدالرحمن". ومفتاح الاسم يتضمن القسم (program أو الشعبة/القسم) فلا يتصادم
+   اسمان متطابقان في قسمين مختلفين. nameKeys = [بالقسم، بدون قسم] والأول هو المنشور. */
+const NKP='nm_';
+const nameCore=t=>norm(t).replace(/ک/g,'ك').replace(/[یے]/g,'ي').replace(/ؤ/g,'و').replace(/ئ/g,'ي').toLowerCase().replace(/[^ء-يa-z0-9]/g,'');
+const deptCore=s=>nameCore(norm(clean(s.program)||clean(S.cfg.division)).replace(/^(برنامج|قسم|الشعبه|شعبه)\s+/,'')).slice(0,40);
+const nameKeys=s=>{const c=nameCore(s.name).slice(0,150);if(!c)return[];const d=deptCore(s);return d?[NKP+d+'_'+c,NKP+'_'+c]:[NKP+'_'+c];};
 async function fb(path,{method='GET',body,q=''}={}){
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),15000);
   try{const r=await fetch(`${FB_URL}/${path}.json${q}`,{method,body:body==null?undefined:JSON.stringify(body),signal:ctl.signal});
@@ -1097,57 +1105,86 @@ async function fb(path,{method='GET',body,q=''}={}){
   finally{clearTimeout(to);}}
 const hash32=str=>{let h=5381;for(let i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))|0;return (h>>>0).toString(36);};
 
-function cloudPayload(){const by={};
-  S.students.forEach(s=>{if(stRank(s)!==0||!clean(s.seat))return;const k=stKeys(s)[0];if(!k)return;
-    const L=lvKey(s.level)||lvKey(S.cfg.level);if(!L)return;(by[L]=by[L]||{})[k]=clean(s.seat);});
-  return by;}
+function cloudPayload(){const by={},nc={};let n=0;
+  S.students.forEach(s=>{if(stRank(s)!==0||!clean(s.seat))return;
+    const L=lvKey(s.level)||lvKey(S.cfg.level);if(!L)return;
+    const k=stKeys(s)[0],nk=nameKeys(s)[0]||'';if(!k&&!nk)return;
+    const o=by[L]=by[L]||{},seat=clean(s.seat);
+    if(k)o[k]=seat;
+    if(nk){o[nk]=seat;const c=nc[L]=nc[L]||{};c[nk]=(c[nk]||0)+1;}
+    n++;});
+  /* اسم مكرر في نفس الفرقة = غامض، لا يُنشر كمفتاح (الكود/الرقم القومي يبقى) */
+  Object.keys(nc).forEach(L=>Object.keys(nc[L]).forEach(nk=>{if(nc[L][nk]>1)delete by[L][nk];}));
+  return{by,n};}
 /* force=true: ينشر دائماً (الزر اليدوي). غير ذلك: يتخطى لو البصمة لم تتغير. يرجع عدد الأرقام المنشورة أو -1 لو لم يتغير */
 async function cloudPublish(force){
-  const by=cloudPayload(),Ls=Object.keys(by),term=cloudTerm();
+  const{by,n}=cloudPayload(),Ls=Object.keys(by),term=cloudTerm();
   if(!Ls.length)return 0;
   const sig=hash32(term+JSON.stringify(by));
   if(!force&&sig===S.seat.pubSig)return -1;
-  let n=0;
-  for(const L of Ls){await fb(`seats/${term}/L${L}`,{method:'PATCH',body:by[L],q:'?print=silent'});n+=Object.keys(by[L]).length;}
+  for(const L of Ls){await fb(`seats/${term}/L${L}`,{method:'PATCH',body:by[L],q:'?print=silent'});}
   S.seat.pubSig=sig;save();return n;}
-async function cloudFetch(){
-  const term=cloudTerm(),minL=lvKey(S.cfg.level)||1;
+async function cloudFetch(all){
+  const term=cloudTerm(),minL=all?1:(lvKey(S.cfg.level)||1);
   const idx=await fb(`seats/${term}`,{q:'?shallow=true'});
   const out={};if(!idx)return out;
   const Ls=Object.keys(idx).map(k=>+String(k).slice(1)).filter(n=>n>=minL);
   await Promise.all(Ls.map(async L=>{out[L]=(await fb(`seats/${term}/L${L}`))||{};}));
   return out;}
-function cloudMatch(levels){
-  const Ls=Object.keys(levels).map(Number).sort((a,b)=>b-a),res=[],miss=[];
-  S.students.forEach(s=>{const r=stRank(s);if(r<1||r>3)return;
-    const ks=stKeys(s);let hit=null;
-    for(const L of Ls){for(const k of ks){const v=levels[L][k];if(v!=null){hit={id:s.id,name:s.name,cur:clean(s.seat),L,seat:String(v)};break;}}if(hit)break;}
+function cloudMatch(levels,all){
+  const Ls=Object.keys(levels).map(Number).sort((a,b)=>b-a),res=[],miss=[],amb=[],myL=lvKey(S.cfg.level)||0;
+  const pool=S.students.filter(s=>{const r=stRank(s);return all?r<=3:(r>=1&&r<=3);});
+  const nn={};pool.forEach(s=>{const k=nameKeys(s)[0];if(k)nn[k]=(nn[k]||0)+1;});
+  pool.forEach(s=>{
+    /* المستجد يسترجع رقمه من فرقته فقط؛ غير المستجد من الفرق الأعلى (الأعلى أولاً) */
+    const own=stRank(s)===0,sl=lvKey(s.level)||myL,LL=own&&sl?Ls.filter(L=>L===sl):Ls;
+    const mk=(L,v,by)=>({id:s.id,name:s.name,cur:clean(s.seat),L,seat:String(v),by});
+    let hit=null;
+    for(const L of LL){for(const k of stKeys(s)){const v=levels[L][k];if(v!=null){hit=mk(L,v,'id');break;}}if(hit)break;}
+    if(!hit){const nks=nameKeys(s);
+      if(nks.length&&nn[nks[0]]>1)amb.push(s);
+      else for(const L of LL){for(const k of nks){const v=levels[L][k];if(v!=null){hit=mk(L,v,'name');break;}}if(hit)break;}}
     hit?res.push(hit):miss.push(s);});
   const ids=new Set(res.map(h=>h.id)),others=new Set(S.students.filter(s=>!ids.has(s.id)&&clean(s.seat)).map(s=>clean(s.seat)));
   const seen={};res.forEach(h=>{seen[h.seat]=(seen[h.seat]||0)+1;});
   const clash=res.filter(h=>others.has(h.seat)||seen[h.seat]>1).length;
   const per={};res.forEach(h=>{per[h.L]=(per[h.L]||0)+1;});
-  return{res,miss,clash,per,levels:Object.keys(levels).length};}
+  return{res,miss,amb,byName:res.filter(h=>h.by==='name'),clash,per,levels:Object.keys(levels).length};}
 
 function cloudCard(){
-  const pub=Object.values(cloudPayload()).reduce((a,o)=>a+Object.keys(o).length,0),nonNew=S.students.filter(s=>{const r=stRank(s);return r>=1&&r<=3;}).length,c=S.seat;
+  const pub=cloudPayload().n,nonNew=S.students.filter(s=>{const r=stRank(s);return r>=1&&r<=3;}).length,c=S.seat;
   return`<div class="field" style="border:1px dashed var(--line,#cbd5e1);border-radius:12px;padding:10px 12px;display:grid;gap:8px"><span class="lbl">${ico('cloud')}أرقام المحملين والباقين للإعادة (سحابي)</span>
-    <div class="muted small">المستجد يأخذ رقمه من كشف فرقته ويُنشر مرة واحدة، والمحمل/الباقي يستورد رقمه من الفرقة المستجد فيها (الأعلى أولاً) بالكود أو الرقم القومي.</div>
+    <div class="muted small">المستجد يأخذ رقمه من كشف فرقته ويُنشر مرة واحدة، والمحمل/الباقي يستورد رقمه من الفرقة المستجد فيها (الأعلى أولاً) بالكود أو الرقم القومي، وإن لم يتطابقا يُطابَق بالاسم.</div>
     <div class="grid2"><div class="field"><label for="cKey">مفتاح الدورة (تلقائي: ${esc(autoTerm())})</label><input id="cKey" type="text" dir="ltr" data-in="cKey" value="${esc(c.cloudKey||'')}" placeholder="${esc(autoTerm())}"></div>
       <div class="field"><label>مستوى هذا الكشف</label><div class="muted" style="padding-top:8px">${lvKey(S.cfg.level)?'المستوى '+lvKey(S.cfg.level):'<b style="color:var(--danger)">غير محدد — اكتب المستوى في إعدادات الكشف</b>'}</div></div></div>
-    <label class="chk"><input type="checkbox" data-ch="cAuto" ${c.cloud!==false?'checked':''}>نشر أرقام المستجدين تلقائياً بعد "ترقيم الآن" (وعرض استيراد المحملين)</label>
+    <label class="chk"><input type="checkbox" data-ch="cAuto" ${c.cloud!==false?'checked':''}>نشر أرقام المستجدين تلقائياً بعد "ترقيم الآن"، وجلب أرقام من سبق ترقيمهم تلقائياً بعد استيراد الطلاب</label>
     <div class="row-gap"><button class="btn" data-act="cloudPublish" ${pub?'':'disabled'}>${ico('upload')}نشر أرقام المستجدين (${pub})</button>
       <button class="btn primary" data-act="cloudImport" ${nonNew?'':'disabled'}>${ico('download')}استيراد أرقام الجلوس للمحملين (${nonNew})</button>
+      <button class="btn" data-act="cloudRestore">${ico('download')}استرجاع أرقام سبق ترقيمها</button>
       <button class="btn danger" data-act="cloudClean">${ico('trash')}تنظيف القاعدة</button></div></div>`;}
 INP.cKey=el=>{S.seat.cloudKey=el.value;S.seat.pubSig='';save();};
 CHG.cAuto=el=>{S.seat.cloud=el.checked;save();};
 CHG.cOver=el=>{S.ui.cloudOver=el.checked;};
+CHG.cName=el=>{S.ui.cloudName=el.checked;};
 
 let _cbusy=false;
 ACT.cloudPublish=async()=>{if(_cbusy)return;_cbusy=true;
   try{const n=await cloudPublish(true);toast(n?`☁ تم نشر ${n} رقم جلوس للمستجدين (${cloudTerm()})`:'لا يوجد مستجدون بأرقام جلوس ومستوى معروف للنشر');}
   catch(e){cloudErr(e);}finally{_cbusy=false;}};
 ACT.cloudImport=()=>cloudImport(false);
+/* استرجاع تلقائي: بعد استيراد الطلاب، كل من سبق ترقيمه (أي قسم/فرقة في نفس الدورة) يأخذ رقمه مباشرة.
+   لا يلمس من لديه رقم أصلاً. صامت عند الفشل. manual=true للزر اليدوي (يعرض رسالة حتى لو لا شيء). */
+async function cloudAutoFill(manual){
+  if(_cbusy)return;if(!manual&&S.seat.cloud===false)return;
+  if(!S.students.some(s=>!clean(s.seat)&&stRank(s)<=3)){if(manual)toast('كل الطلاب لديهم أرقام جلوس بالفعل');return;}
+  _cbusy=true;
+  try{const m=cloudMatch(await cloudFetch(true),true),todo=m.res.filter(h=>!h.cur);
+    if(!todo.length){if(manual)toast('لا توجد أرقام سابقة مطابقة لهؤلاء الطلاب في هذه الدورة ('+cloudTerm()+')');return;}
+    const by=new Map(S.students.map(s=>[s.id,s]));let n=0,nb=0;
+    mutate(()=>{todo.forEach(h=>{const s=by.get(h.id);if(s&&!clean(s.seat)){s.seat=h.seat;n++;if(h.by==='name')nb++;}});},null);
+    toast(`☁ تم جلب ${n} رقم جلوس تلقائياً من ترقيم سابق`+(nb?` (منها ${nb} بالاسم، راجعها)`:''),{undo:true});}
+  catch(e){if(manual)cloudErr(e);}finally{_cbusy=false;}}
+ACT.cloudRestore=()=>cloudAutoFill(true);
 async function cloudAuto(){if(S.seat.cloud===false||_cbusy)return;_cbusy=true;
   try{const n=await cloudPublish(false);if(n>0)toast(`☁ نُشر ${n} رقم جلوس للمستجدين`);
     if(S.seat.scope!=='new'&&S.students.some(s=>{const r=stRank(s);return r>=1&&r<=3;})){_cbusy=false;await cloudImport(true);}}
@@ -1159,17 +1196,20 @@ async function cloudImport(auto){
   const m=S.ui.cloud=cloudMatch(levels);
   if(auto&&!m.res.length)return;
   if(S.ui.cloudOver===undefined)S.ui.cloudOver=true;
+  if(S.ui.cloudName===undefined)S.ui.cloudName=true;
   openModal(cloudHead('استيراد أرقام الجلوس للمحملين')+`<div class="body" style="display:grid;gap:10px">
     ${m.res.length?`<div class="alert ok">${ico('check')}<span>تم العثور على أرقام <b>${m.res.length}</b> طالب من أصل <b>${m.res.length+m.miss.length}</b> غير مستجد.</span></div>`
       :`<div class="alert warn">${ico('warn')}<span>${m.levels?'لا يوجد تطابق مع أي طالب.':'لا توجد أرقام منشورة لفرق أعلى أو مساوية لهذا المستوى في هذه الدورة ('+esc(cloudTerm())+'). انشر أرقام المستجدين من كشف الفرقة الأعلى أولاً.'}</span></div>`}
     ${m.res.length?`<table class="mini"><thead><tr><th>الفرقة المصدر</th><th>العدد</th></tr></thead><tbody>${Object.keys(m.per).sort((a,b)=>b-a).map(L=>`<tr><td>المستوى ${L}</td><td class="tnum">${m.per[L]}</td></tr>`).join('')}</tbody></table>`:''}
+    ${m.byName.length?`<div class="alert warn">${ico('warn')}<span><b>${m.byName.length}</b> طالب طُوبقوا بالاسم فقط (لا كود ولا رقم قومي مطابق) — راجعهم قبل التطبيق.<details style="margin-top:6px"><summary style="cursor:pointer">عرض الأسماء</summary><div class="small" style="display:grid;gap:2px;margin-top:4px">${m.byName.slice(0,60).map(h=>`<div>${esc(h.name)} ← <b class="tnum">${esc(h.seat)}</b> <span class="muted">(المستوى ${h.L})</span></div>`).join('')}${m.byName.length>60?'<div class="muted">…</div>':''}</div></details></span></div>
+      <label class="chk"><input type="checkbox" data-ch="cName" ${S.ui.cloudName!==false?'checked':''}>تطبيق المطابقة بالاسم أيضاً</label>`:''}
     ${m.clash?`<div class="alert danger">${ico('warn')}<span><b>${m.clash}</b> رقم مكرر مع أرقام أخرى في هذا الكشف — راجعها بعد التطبيق (تصفية: تكرار محتمل).</span></div>`:''}
-    ${m.miss.length?`<div class="muted small"><b>بدون رقم (${m.miss.length}):</b> ${m.miss.slice(0,12).map(s=>esc(s.name)).join('، ')}${m.miss.length>12?' …':''}<br>يحتاجون كوداً/رقماً قومياً مطابقاً في كشف فرقتهم، وأن تكون أرقام تلك الفرقة منشورة.</div>`:''}
+    ${m.miss.length?`<div class="muted small"><b>بدون رقم (${m.miss.length}):</b> ${m.miss.slice(0,12).map(s=>esc(s.name)).join('، ')}${m.miss.length>12?' …':''}<br>يحتاجون كوداً/رقماً قومياً أو اسماً مطابقاً في كشف فرقتهم، وأن تكون أرقام تلك الفرقة منشورة (أعد نشرها إن كانت منشورة قبل إضافة المطابقة بالاسم).${m.amb.length?`<br><b>${m.amb.length}</b> منهم اسمهم مكرر في هذا الكشف فلم يُطابَقوا بالاسم تجنباً للخطأ.`:''}</div>`:''}
     <label class="chk"><input type="checkbox" data-ch="cOver" ${S.ui.cloudOver!==false?'checked':''}>استبدال أرقام الجلوس الحالية لهؤلاء الطلاب</label></div>
     <footer><span class="muted">${esc(cloudTerm())}</span><span class="grow"></span><button class="btn" data-act="mclose">إلغاء</button><button class="btn primary" data-act="cloudApply" ${m.res.length?'':'disabled'}>تطبيق</button></footer>`);}
-ACT.cloudApply=()=>{const m=S.ui.cloud;if(!m)return;let n=0;const over=S.ui.cloudOver!==false;
-  mutate(()=>{const by=new Map(S.students.map(s=>[s.id,s]));m.res.forEach(h=>{const s=by.get(h.id);if(s&&(over||!clean(s.seat))){s.seat=h.seat;n++;}});},null);
-  closeModal();toast(`تم استيراد ${n} رقم جلوس للمحملين`,{undo:true});};
+ACT.cloudApply=()=>{const m=S.ui.cloud;if(!m)return;let n=0,nb=0;const over=S.ui.cloudOver!==false,useName=S.ui.cloudName!==false;
+  mutate(()=>{const by=new Map(S.students.map(s=>[s.id,s]));m.res.forEach(h=>{if(h.by==='name'&&!useName)return;const s=by.get(h.id);if(s&&(over||!clean(s.seat))){s.seat=h.seat;n++;if(h.by==='name')nb++;}});},null);
+  closeModal();toast(`تم استيراد ${n} رقم جلوس للمحملين`+(nb?` (منها ${nb} بالاسم)`:''),{undo:true});};
 function cloudErr(e){const perm=e&&(e.code===401||e.code===403);
   openModal(cloudHead('تعذر الاتصال')+`<div class="body" style="display:grid;gap:10px">${perm
    ?`<div class="alert danger">${ico('warn')}<span>القاعدة ترفض القراءة/الكتابة. افتح Firebase ← Realtime Database ← Rules والصق:</span></div><textarea rows="12" dir="ltr" readonly onfocus="this.select()">{
