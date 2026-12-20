@@ -708,7 +708,7 @@ function applyImport(){
   S.srcs.forEach(src=>{if(src.kind==='A')src.courses.forEach(c=>c.on=false);});imp.facets={};
   save();closeModal();S.ui.tab='students';render();
   toast(`تم استيراد ${list.length} طالب`+(removed?` وحذف ${removed} مكرر`:''),{undo:true});
-  cloudAutoFill();
+  cloudAutoFill();nnSchedule(true);
   return true;}
 
 function applyProject(o){
@@ -750,7 +750,7 @@ function render(){
   ({data:renderData,students:renderStudents,committees:renderCommittees,seats:renderSeats,sheets:renderSheets})[S.ui.tab](v);
   if(S.ui.modal)openImport(true);
 }
-ACT.tab=el=>{S.ui.tab=el.dataset.t;render();window.scrollTo({top:0});};
+ACT.tab=el=>{S.ui.tab=el.dataset.t;render();window.scrollTo({top:0});if(NN_TABS.has(S.ui.tab))nnKick('tab');};
 
 /* ============ modal ============ */
 function openModal(html){$('#modalRoot').innerHTML=`<div class="modal-bg" data-act="mbg"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;}
@@ -795,7 +795,7 @@ function renderData(v){
   drop.addEventListener('click',e=>{if(!e.target.closest('button'))$('#fileIn').click();});
   drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#fileIn').click();}});
 }
-ACT.tabto=el=>{S.ui.tab=el.dataset.t;render();window.scrollTo({top:0});};
+ACT.tabto=el=>{S.ui.tab=el.dataset.t;render();window.scrollTo({top:0});if(NN_TABS.has(S.ui.tab))nnKick('tab');};
 ACT.pick=()=>$('#fileIn').click();
 ACT.reopenImport=()=>openImport();
 ACT.dropSrc=el=>{S.srcs=S.srcs.filter(s=>s.id!==el.dataset.id);render();};
@@ -916,7 +916,7 @@ CHG.stsort=el=>{const k=el.value;if(!k)return;mutate(()=>{
   if(k==='seat')S.students.sort((a,b)=>String(a.seat||'~').localeCompare(String(b.seat||'~'),'en',{numeric:true}));
   if(k==='status')S.students.sort(stCmp);},k==='status'?'تم الترتيب: '+stSummary(S.students):'تم ترتيب القائمة');};
 CHG.f=el=>{const s=S.students.find(x=>x.id===rowId(el));if(!s)return;const f=el.dataset.f;let val=f==='cid'?(el.value||null):clean(el.value);if(f==='seat'||f==='code')val=toWest(val);
-  pushUndo();s[f]=val;save();if(f==='cid'){render();}else{$('#btnUndo').disabled=false;if(f==='seat')el.value=val;}};
+  pushUndo();s[f]=val;save();if(f==='cid'){render();}else{$('#btnUndo').disabled=false;if(f==='seat')el.value=val;}if(NN_F.has(f))nnKick('edit',true);};
 CHG.sel=el=>{const id=rowId(el);if(el.checked)S.ui.sel.add(id);else S.ui.sel.delete(id);render();};
 CHG.selall=el=>{const list=filteredStudents();if(el.checked)list.forEach(s=>S.ui.sel.add(s.id));else list.forEach(s=>S.ui.sel.delete(s.id));render();};
 ACT.selNone=()=>{S.ui.sel.clear();render();};
@@ -1154,14 +1154,15 @@ function cloudMatch(levels,all){
 function cloudCard(){
   const pub=cloudPayload().n,nonNew=S.students.filter(s=>{const r=stRank(s);return r>=1&&r<=3;}).length,c=S.seat;
   return`<div class="field" style="border:1px dashed var(--line,#cbd5e1);border-radius:12px;padding:10px 12px;display:grid;gap:8px"><span class="lbl">${ico('cloud')}أرقام المحملين والباقين للإعادة (سحابي)</span>
-    <div class="muted small">المستجد يأخذ رقمه من كشف فرقته ويُنشر مرة واحدة، والمحمل/الباقي يستورد رقمه من الفرقة المستجد فيها (الأعلى أولاً) بالكود أو الرقم القومي، وإن لم يتطابقا يُطابَق بالاسم.</div>
+    <div class="muted small">المستجد يأخذ رقمه من كشف فرقته ويُنشر مرة واحدة، والمحمل/الباقي يستورد رقمه من الفرقة المستجد فيها (الأعلى أولاً) بالكود أو الرقم القومي، وإن لم يتطابقا يُطابَق بالاسم. <b>يوضع رقم المحمل تلقائياً ومباشرة</b> بمجرد توفر رقمه كمستجد (عند الاستيراد، بعد "ترقيم الآن"، عند فتح التبويبات، وبمراقبة هادئة في الخلفية)؛ والزر أدناه للمراجعة اليدوية أو الاستبدال فقط.</div>
     <div class="grid2"><div class="field"><label for="cKey">مفتاح الدورة (تلقائي: ${esc(autoTerm())})</label><input id="cKey" type="text" dir="ltr" data-in="cKey" value="${esc(c.cloudKey||'')}" placeholder="${esc(autoTerm())}"></div>
       <div class="field"><label>مستوى هذا الكشف</label><div class="muted" style="padding-top:8px">${lvKey(S.cfg.level)?'المستوى '+lvKey(S.cfg.level):'<b style="color:var(--danger)">غير محدد — اكتب المستوى في إعدادات الكشف</b>'}</div></div></div>
-    <label class="chk"><input type="checkbox" data-ch="cAuto" ${c.cloud!==false?'checked':''}>نشر أرقام المستجدين تلقائياً بعد "ترقيم الآن"، وجلب أرقام من سبق ترقيمهم تلقائياً بعد استيراد الطلاب</label>
+    <label class="chk"><input type="checkbox" data-ch="cAuto" ${c.cloud!==false?'checked':''}>نشر أرقام المستجدين تلقائياً بعد "ترقيم الآن"، وجلب أرقام من سبق ترقيمهم تلقائياً بعد استيراد الطلاب، ووضع رقم المحمل مباشرة متى نُشر رقمه كمستجد</label>
     <div class="row-gap"><button class="btn" data-act="cloudPublish" ${pub?'':'disabled'}>${ico('upload')}نشر أرقام المستجدين (${pub})</button>
       <button class="btn primary" data-act="cloudImport" ${nonNew?'':'disabled'}>${ico('download')}استيراد أرقام الجلوس للمحملين (${nonNew})</button>
       <button class="btn" data-act="cloudRestore">${ico('download')}استرجاع أرقام سبق ترقيمها</button>
-      <button class="btn danger" data-act="cloudClean">${ico('trash')}تنظيف القاعدة</button></div></div>`;}
+      <button class="btn danger" data-act="cloudClean">${ico('trash')}تنظيف القاعدة</button>
+      <button class="btn danger" data-act="cloudWipeAll">${ico('trash')}مسح قاعدة بيانات أرقام الجلوس</button></div></div>`;}
 INP.cKey=el=>{S.seat.cloudKey=el.value;S.seat.pubSig='';save();};
 CHG.cAuto=el=>{S.seat.cloud=el.checked;save();};
 CHG.cOver=el=>{S.ui.cloudOver=el.checked;};
@@ -1185,9 +1186,58 @@ async function cloudAutoFill(manual){
     toast(`☁ تم جلب ${n} رقم جلوس تلقائياً من ترقيم سابق`+(nb?` (منها ${nb} بالاسم، راجعها)`:''),{undo:true});}
   catch(e){if(manual)cloudErr(e);}finally{_cbusy=false;}}
 ACT.cloudRestore=()=>cloudAutoFill(true);
+/* ===== المحملون بذكاء (بدون زر استيراد) =====
+   غير المستجد (باقي / فرصة أولى / فرصة ثانية-من الخارج) الذي له رقم جلوس كمستجد منشور في فرقة أعلى أو مساوية
+   يُوضع له الرقم مباشرة. لا يلمس من لديه رقم أصلاً (إلا في "ترقيم الآن" حيث الأرقام المحلية مؤقتة).
+   يعمل تلقائياً: بعد "ترقيم الآن"، عند فتح التطبيق، عند فتح تبويبات الطلاب/الأرقام/الكشوف، عند الرجوع للصفحة أو عودة الإنترنت،
+   عند تعديل حالة/كود/رقم قومي/اسم الطالب، وبمراقبة هادئة فاصلها يتضاعف تدريجياً (حتى 10 دقائق) لتوفير القاعدة
+   إلى أن تُنشر أرقام الفرقة الأعلى. لا يكتب أثناء كتابة المستخدم في خانة أو فتح نافذة. */
+const nnIsRepeat=s=>{const r=stRank(s);return r>=1&&r<=3;};
+const nnNeed=()=>S.students.filter(s=>nnIsRepeat(s)&&!clean(s.seat));
+const NN={gap:60000,timer:null,kick:null,last:0};
+const NN_TABS=new Set(['students','seats','sheets']);
+const NN_F=new Set(['status','cls','note','code','nid','name','level','program']);
+async function cloudFillNonNew(o={}){
+  if(S.seat.cloud===false)return 0;
+  if(_cbusy)return -1;
+  const rep=o.replace||null;
+  const allowed=new Set(S.students.filter(s=>nnIsRepeat(s)&&(!clean(s.seat)||(rep&&rep.has(s.id)))).map(s=>s.id));
+  if(!allowed.size)return 0;
+  _cbusy=true;let n=0;
+  try{
+    const m=cloudMatch(await cloudFetch()),todo=m.res.filter(h=>allowed.has(h.id)&&clean(h.cur)!==clean(h.seat));
+    if(!todo.length)return 0;
+    const before=dupInfo().seatBad.size,by=new Map(S.students.map(s=>[s.id,s]));let nb=0;
+    mutate(()=>{todo.forEach(h=>{const s=by.get(h.id);if(s){s.seat=h.seat;n++;if(h.by==='name')nb++;}});},null);
+    const dup=Math.max(0,dupInfo().seatBad.size-before);
+    toast(`☁ تم وضع رقم الجلوس المستجد لـ ${n} من المحملين تلقائياً`+(nb?` (منها ${nb} بالاسم، راجعها)`:'')+(dup?` — تنبيه: ${dup} رقم مكرر`:''),{undo:true,ms:7000});}
+  catch(e){/* صامت: لا يؤثر على الترقيم المحلي */}
+  finally{_cbusy=false;}
+  return n;}
+function nnSchedule(reset){
+  clearTimeout(NN.timer);if(reset)NN.gap=60000;
+  if(S.seat.cloud===false||!nnNeed().length)return;
+  NN.timer=setTimeout(()=>cloudSyncNonNew('tick'),NN.gap);}
+async function cloudSyncNonNew(){
+  clearTimeout(NN.timer);
+  if(S.seat.cloud===false||!nnNeed().length||document.hidden)return;
+  const a=document.activeElement,typing=a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&a.closest&&a.closest('#view');
+  if(typing||$('#modalRoot').firstChild){NN.timer=setTimeout(()=>cloudSyncNonNew('retry'),8000);return;}
+  NN.last=Date.now();
+  const n=await cloudFillNonNew();
+  if(n<0){NN.timer=setTimeout(()=>cloudSyncNonNew('busy'),3000);return;}
+  NN.gap=n?60000:Math.min(NN.gap*2,600000);
+  nnSchedule(false);}
+function nnKick(why,force){
+  clearTimeout(NN.kick);
+  NN.kick=setTimeout(()=>{if(!force&&Date.now()-NN.last<15000)return;cloudSyncNonNew(why);},force?600:0);}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)nnKick('visible');});
+window.addEventListener('online',()=>nnKick('online',true));
 async function cloudAuto(){if(S.seat.cloud===false||_cbusy)return;_cbusy=true;
   try{const n=await cloudPublish(false);if(n>0)toast(`☁ نُشر ${n} رقم جلوس للمستجدين`);
-    if(S.seat.scope!=='new'&&S.students.some(s=>{const r=stRank(s);return r>=1&&r<=3;})){_cbusy=false;await cloudImport(true);}}
+    _cbusy=false;
+    if(S.seat.scope!=='new'&&S.students.some(nnIsRepeat))await cloudFillNonNew({replace:new Set(S.students.filter(nnIsRepeat).map(s=>s.id))});
+    else nnKick('assign',true);}
   catch(e){/* صامت: الترقيم المحلي لا يتأثر */}finally{_cbusy=false;}}
 const cloudHead=t=>`<header><h2>${t}</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>`;
 async function cloudImport(auto){
@@ -1215,6 +1265,8 @@ function cloudErr(e){const perm=e&&(e.code===401||e.code===403);
    ?`<div class="alert danger">${ico('warn')}<span>القاعدة ترفض القراءة/الكتابة. افتح Firebase ← Realtime Database ← Rules والصق:</span></div><textarea rows="12" dir="ltr" readonly onfocus="this.select()">{
   "rules": {
     "seats": {
+      ".read": true,
+      ".write": true,
       "$term": {
         ".read": true,
         ".write": true,
@@ -1238,6 +1290,18 @@ ACT.cloudClean=async()=>{
       +terms.map(t=>`<label class="chk"><input type="checkbox" data-ch="cSel" value="${esc(t)}" ${t===cur?'':'checked'}><span dir="ltr">${esc(t)}</span>${t===cur?'<span class="sbadge">الحالية</span>':''}</label>`).join('')
     :`<div class="alert ok">${ico('check')}<span>القاعدة نظيفة، لا توجد أرقام محفوظة.</span></div>`}</div>
     <footer><span class="grow"></span><button class="btn" data-act="mclose">إغلاق</button>${terms.length?`<button class="btn danger" data-act="cloudDoClean">${ico('trash')}حذف المحدد</button>`:''}</footer>`);};
+/* مسح كل أرقام الجلوس من القاعدة (كل الدورات): يحذف كل دورة بطلب DELETE لأن قواعد الكتابة معرّفة على مستوى الدورة */
+ACT.cloudWipeAll=async()=>{
+  if(_cbusy)return;_cbusy=true;
+  try{
+    let idx;try{idx=await fb('seats',{q:'?shallow=true'});}catch(e){return cloudErr(e);}
+    const terms=Object.keys(idx||{});
+    if(!terms.length)return toast('القاعدة فارغة بالفعل، لا توجد أرقام محفوظة');
+    if(!confirm('تحذير: سيتم مسح جميع أرقام الجلوس المحفوظة في القاعدة ('+terms.length+' دورة) نهائياً، وهذا يشمل أرقام المستجدين التي يعتمد عليها المحملون في باقي الكشوف. لا يمكن التراجع. متابعة؟'))return;
+    if(!confirm('تأكيد أخير: مسح قاعدة بيانات أرقام الجلوس بالكامل؟'))return;
+    for(const t of terms)await fb('seats/'+encodeURIComponent(t),{method:'DELETE',q:'?print=silent'});
+    S.seat.pubSig='';save();toast(`☁ تم مسح قاعدة بيانات أرقام الجلوس (${terms.length} دورة)`,{ms:7000});}
+  catch(e){cloudErr(e);}finally{_cbusy=false;}};
 CHG.cSel=el=>{el.checked?S.ui.cleanSel.add(el.value):S.ui.cleanSel.delete(el.value);};
 ACT.cloudDoClean=async()=>{const sel=[...(S.ui.cleanSel||[])];if(!sel.length)return toast('لم يتم تحديد أي دورة');
   if(!confirm('سيتم حذف أرقام جلوس '+sel.length+' دورة نهائياً من القاعدة ولا يمكن التراجع. متابعة؟'))return;
@@ -1720,7 +1784,7 @@ ACT.exportXlsx=async()=>{try{await exportExcel();}catch(e){console.error(e);toas
 $('#fileIn').addEventListener('change',e=>{handleFiles(e.target.files);e.target.value='';});
 window.addEventListener('dragover',e=>e.preventDefault());
 window.addEventListener('drop',e=>{if(!e.target.closest('#drop')){e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files.length)handleFiles(e.dataTransfer.files);}});
-load();if(S.ui.wasLoaded)S.ui.tab='students';applyPageStyle();render();
+load();if(S.ui.wasLoaded)S.ui.tab='students';applyPageStyle();render();nnKick('init',true);
 
 
 </script>
