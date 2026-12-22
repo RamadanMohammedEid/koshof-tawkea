@@ -142,6 +142,12 @@ table.st td.i{text-align:center;color:var(--muted);width:44px}
 table.st input.cell,table.st select.cell{border-color:transparent;background:transparent;min-height:32px;padding:4px 7px}
 table.st input.cell:hover,table.st select.cell:hover{border-color:var(--line)}
 table.st input.cell:focus{background:var(--surface)}
+.rpslot{display:block;height:0;position:relative}.rpm{position:absolute;inset-inline-end:2px;top:-24px;font-size:11px;font-weight:800;color:#16a34a;pointer-events:none}.rpm.wait{color:#d97706}
+.rpbox{display:grid;gap:10px}.rptools{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}.rptools input{width:190px}.rpbox textarea{width:100%;margin-top:6px}
+.rprows{display:grid;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.rprow{display:grid;grid-template-columns:32px minmax(0,1fr) 120px;gap:8px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--line)}
+.rprow .nm{display:grid}.rprow input{width:100%;text-align:center;font-weight:800}.rprow:focus-within{background:rgba(37,99,235,.08)}
+.rprow input.bad{border-color:var(--danger);color:var(--danger)}.rprow input.low{border-color:#d97706}.rprow.up{opacity:.7}.rprow.up input{border-style:dashed}
 td.sel,th.sel{width:34px;text-align:center}
 .empty{padding:50px 20px;text-align:center;color:var(--muted);display:grid;gap:10px;justify-items:center}
 .empty .ico{width:42px;height:42px;opacity:.6}
@@ -509,8 +515,8 @@ function snapshot(){return JSON.stringify({students:S.students,committees:S.comm
 const undoStack=[],redoStack=[];
 function restore(js){const o=JSON.parse(js);S.students=o.students;S.committees=o.committees;S.seat=o.seat;S.ui.sel.clear();S.ui.bsel.clear();}
 function pushUndo(){undoStack.push(snapshot());if(undoStack.length>80)undoStack.shift();redoStack.length=0;}
-function undo(){if(!undoStack.length)return toast('لا يوجد ما يمكن التراجع عنه');redoStack.push(snapshot());restore(undoStack.pop());save();render();toast('تم التراجع');}
-function redo(){if(!redoStack.length)return;undoStack.push(snapshot());restore(redoStack.pop());save();render();toast('تمت الإعادة');}
+function undo(){if(!undoStack.length)return toast('لا يوجد ما يمكن التراجع عنه');redoStack.push(snapshot());const bf=S.students.map(s=>({...s}));restore(undoStack.pop());rpReconcile(bf);save();render();toast('تم التراجع');}
+function redo(){if(!redoStack.length)return;undoStack.push(snapshot());const bf=S.students.map(s=>({...s}));restore(redoStack.pop());rpReconcile(bf);save();render();toast('تمت الإعادة');}
 /* mutate: snapshot -> change -> save -> render */
 function mutate(fn,msg,opts={}){pushUndo();fn();save();if(!opts.noRender)render();if(msg)toast(msg,{undo:true});}
 
@@ -773,7 +779,7 @@ ACT.tab=el=>{S.ui.tab=el.dataset.t;render();window.scrollTo({top:0});if(NN_TABS.
 /* ============ modal ============ */
 function openModal(html){$('#modalRoot').innerHTML=`<div class="modal-bg" data-act="mbg"><div class="modal" role="dialog" aria-modal="true">${html}</div></div>`;}
 function closeModal(){S.ui.modal=null;$('#modalRoot').innerHTML='';}
-ACT.mbg=(el,e)=>{if(e.target===el)closeModal();};
+ACT.mbg=(el,e)=>{if(e.target===el&&!el.querySelector('.rpbox'))closeModal();};
 ACT.mclose=()=>closeModal();
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('#modalRoot').firstChild)closeModal();
   if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!/INPUT|TEXTAREA|SELECT/.test((document.activeElement||{}).tagName||'')){e.preventDefault();undo();}
@@ -909,7 +915,7 @@ function renderStudents(v){
     <select data-ch="stsort" style="width:auto" aria-label="ترتيب"><option value="">ترتيب القائمة…</option><option value="alpha">أبجدي بالاسم</option><option value="code">بالكود</option><option value="seat">برقم الجلوس</option><option value="status">بالحالة (مستجد ← باقي ← فرصة أولى ← فرصة ثانية / من الخارج)</option></select>
     <span class="grow"></span>
     <button class="btn primary" data-act="addStudent">${ico('plus')}طالب</button><button class="btn" data-act="paste">${ico('clip')}لصق أسماء</button>
-    <button class="btn" data-act="dedupeAll">${ico('wand')}حذف المكرر</button></div>
+    <button class="btn" data-act="rpOpen">${ico('hash')}أرقام الباقين</button><button class="btn" data-act="dedupeAll">${ico('wand')}حذف المكرر</button></div>
    ${nsel?`<div class="toolbar"><span class="pill ok">محدد: <b class="tnum">${nsel}</b></span>
      <select data-ch="selmove" style="width:auto"><option value="">نقل المحدد إلى لجنة…</option>${S.committees.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}<option value="-">— إلغاء التوزيع —</option></select>
      <button class="btn sm" data-act="selClearSeat">مسح أرقام الجلوس</button><button class="btn sm danger" data-act="selDelete">${ico('trash')}حذف المحدد</button><button class="btn sm ghost" data-act="selNone">إلغاء التحديد</button></div>`:''}
@@ -917,7 +923,7 @@ function renderStudents(v){
     ${list.map(s=>`<tr data-id="${s.id}" class="${di.bad.has(s.id)?'dup':''}"><td class="sel"><input type="checkbox" data-ch="sel" ${S.ui.sel.has(s.id)?'checked':''} aria-label="تحديد"></td><td class="i tnum">${idx.get(s.id)}</td>
      <td><input class="cell" data-ch="f" data-f="name" value="${esc(s.name)}" aria-label="الاسم"></td>
      <td><input class="cell tnum" data-ch="f" data-f="code" value="${esc(s.code)}" aria-label="الكود"></td>
-     <td><input class="cell tnum ${di.seatBad.has(s.id)?'dupseat':''}" data-ch="f" data-f="seat" value="${esc(s.seat)}" aria-label="رقم الجلوس" ${di.seatBad.has(s.id)?'style="color:var(--danger);font-weight:800"':''}></td>
+     <td><input class="cell tnum ${di.seatBad.has(s.id)?'dupseat':''}" data-ch="f" data-f="seat" value="${esc(s.seat)}" aria-label="رقم الجلوس" ${di.seatBad.has(s.id)?'style="color:var(--danger);font-weight:800"':''}><span class="rpslot">${rpMark(s)}</span></td>
      <td><select class="cell" data-ch="f" data-f="cid" aria-label="اللجنة">${copts(s.cid)}</select></td>
      <td><input class="cell" data-ch="f" data-f="status" list="stStatusList" value="${esc(s.status)}" aria-label="الحالة"></td>
      <td><input class="cell" data-ch="f" data-f="note" value="${esc(s.note)}" aria-label="ملاحظات"></td>
@@ -934,12 +940,12 @@ CHG.stsort=el=>{const k=el.value;if(!k)return;mutate(()=>{
   if(k==='seat')S.students.sort((a,b)=>String(a.seat||'~').localeCompare(String(b.seat||'~'),'en',{numeric:true}));
   if(k==='status')S.students.sort(stCmp);},k==='status'?'تم الترتيب: '+stSummary(S.students):'تم ترتيب القائمة');};
 CHG.f=el=>{const s=S.students.find(x=>x.id===rowId(el));if(!s)return;const f=el.dataset.f;let val=f==='cid'?(el.value||null):clean(el.value);if(f==='seat'||f==='code')val=toWest(val);
-  pushUndo();s[f]=val;save();if(f==='cid'){render();}else{$('#btnUndo').disabled=false;if(f==='seat')el.value=val;}if(NN_F.has(f))nnKick('edit',true);};
+  pushUndo();s[f]=val;if(f==='seat'){if(!rpSet(s,val)&&val)toast('لم يُرفع للقاعدة: حدد الفرقة أولاً');}else if(['code','nid','name','level'].includes(f)&&isMan(s))rpEnqueue(s,s.seat);save();if(f==='seat')rpMarks();if(f==='cid'){render();}else{$('#btnUndo').disabled=false;if(f==='seat')el.value=val;}if(NN_F.has(f))nnKick('edit',true);};
 CHG.sel=el=>{const id=rowId(el);if(el.checked)S.ui.sel.add(id);else S.ui.sel.delete(id);render();};
 CHG.selall=el=>{const list=filteredStudents();if(el.checked)list.forEach(s=>S.ui.sel.add(s.id));else list.forEach(s=>S.ui.sel.delete(s.id));render();};
 ACT.selNone=()=>{S.ui.sel.clear();render();};
 ACT.selDelete=()=>{const n=S.ui.sel.size;mutate(()=>{S.students=S.students.filter(s=>!S.ui.sel.has(s.id));S.ui.sel.clear();},`تم حذف ${n} طالب`);};
-ACT.selClearSeat=()=>mutate(()=>{S.students.forEach(s=>{if(S.ui.sel.has(s.id))s.seat='';});},'تم مسح أرقام الجلوس');
+ACT.selClearSeat=()=>mutate(()=>{S.students.forEach(s=>{if(S.ui.sel.has(s.id)){s.seat='';rpSet(s,'');}});},'تم مسح أرقام الجلوس');
 CHG.selmove=el=>{const to=el.value;if(!to)return;mutate(()=>{S.students.forEach(s=>{if(S.ui.sel.has(s.id))s.cid=to==='-'?null:to;});S.ui.sel.clear();},'تم نقل الطلاب');};
 ACT.delStudent=el=>{const id=rowId(el);mutate(()=>{S.students=S.students.filter(s=>s.id!==id);S.ui.sel.delete(id);},'تم حذف الطالب');};
 ACT.addStudent=()=>{const id=uid();S.ui.q='';S.ui.filter='all';S.ui.tab='students';mutate(()=>{S.students.unshift({id,name:'',code:'',nid:'',seat:'',level:'',status:'',note:'',cid:null});});
@@ -1052,10 +1058,11 @@ function seatGroups(){
   const un=sortedStudents(eligible.filter(s=>!s.cid),S.cfg.order);if(un.length)g.push({c:null,list:un});return g;}
 function assignSeats(){
   const cfg=S.seat,groups=seatGroups();let counter=+cfg.start||1;const step=+cfg.step||1;
+  const reserved=new Set(S.students.filter(isMan).map(s=>clean(s.seat)));
   groups.forEach(g=>{const key=g.c?g.c.id:'none';
     const st=cfg.mode==='cont'?counter:cfg.mode==='restart'?(+cfg.start||1):(+(cfg.per[key]??cfg.start)||1);
-    g.list.forEach((s,i)=>{s.seat=cfg.prefix+(st+i*step);});
-    if(cfg.mode==='cont')counter=st+g.list.length*step;});}
+    let n=st;g.list.forEach(s=>{if(isMan(s))return;while(reserved.has(cfg.prefix+n))n+=step;s.seat=cfg.prefix+n;n+=step;});
+    if(cfg.mode==='cont')counter=n;});}
 function renderSeats(v){
   if(!S.students.length){v.innerHTML=`<div class="card"><div class="empty">${ico('hash')}<b>أضف الطلاب أولاً</b><button class="btn primary" data-act="tabto" data-t="data">${ico('upload')}رفع ملف</button></div></div>`;return;}
   const c=S.seat,groups=seatGroups(),di=dupInfo(),withSeat=S.students.filter(s=>clean(s.seat)).length;
@@ -1086,13 +1093,13 @@ CHG.sper=el=>{S.seat.per[el.dataset.k]=+el.value||0;save();};
 CHG.cfgorder=el=>{S.cfg.order=el.value;save();render();};
 ACT.spreset=el=>{const p=+el.dataset.p;S.committees.forEach((c,i)=>{S.seat.per[c.id]=(i+1)*p+1;});S.seat.per.none=(S.committees.length+1)*p+1;save();render();};
 ACT.assignSeats=()=>{mutate(()=>assignSeats(),'تم ترقيم الطلاب');cloudAuto();};
-ACT.clearSeats=()=>mutate(()=>{S.students.forEach(s=>s.seat='');},'تم مسح أرقام الجلوس');
+ACT.clearSeats=()=>mutate(()=>{S.students.forEach(s=>{if(!isMan(s))s.seat='';});},'تم مسح الأرقام (مع الإبقاء على أرقام الباقين اليدوية)');
 ACT.pasteSeats=()=>{S.ui.modal=null;openModal(`<header><h2>لصق أرقام الجلوس</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
  <div class="body"><p class="muted">الصق الأرقام (رقم في كل سطر). تُوزَّع بالترتيب على الطلاب كما تظهر في الكشوف (اللجنة الأولى ثم الثانية…).</p><textarea id="seatTa" rows="12" dir="ltr" placeholder="1001&#10;1002&#10;1003"></textarea></div>
  <footer><span class="muted" id="seatCount"></span><span class="grow"></span><button class="btn" data-act="mclose">إلغاء</button><button class="btn primary" data-act="doPasteSeats">تطبيق</button></footer>`);
   const ta=$('#seatTa');ta.focus();ta.addEventListener('input',()=>{$('#seatCount').textContent=ta.value.split(/\r?\n/).filter(x=>x.trim()).length+' رقم / '+S.students.length+' طالب';});};
 ACT.doPasteSeats=()=>{const nums=toWest($('#seatTa').value).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!nums.length)return;
-  let applied=0;mutate(()=>{let i=0;seatGroups().forEach(g=>g.list.forEach(s=>{if(i<nums.length)s.seat=nums[i++];}));applied=i;},null);toast(`تم تطبيق ${applied} رقم`+(applied<nums.length?` (زاد ${nums.length-applied} رقم عن عدد الطلاب)`:''),{undo:true});closeModal();};
+  let applied=0;mutate(()=>{let i=0;seatGroups().forEach(g=>g.list.forEach(s=>{if(i<nums.length&&!isMan(s))s.seat=nums[i++];}));applied=i;},null);toast(`تم تطبيق ${applied} رقم`+(applied<nums.length?` (زاد ${nums.length-applied} رقم عن عدد الطلاب)`:''),{undo:true});closeModal();};
 
 
 /* ============ CLOUD SEATS: أرقام المحملين من فرقتهم الأصلية ============
@@ -1162,10 +1169,18 @@ function cloudMatch(levels,all){
     const own=stRank(s)===0,sl=lvKey(s.level)||myL,LL=own&&sl?Ls.filter(L=>L===sl):(sl?Ls.filter(L=>L>=sl):Ls);/* لا يأخذ طالب رقمًا من فرقة أدنى من فرقته أبدًا: المستجد من فرقته فقط، وغير المستجد من فرقته أو الأعلى */
     const mk=(L,v,by)=>({id:s.id,name:s.name,cur:clean(s.seat),L,seat:String(v),by});
     let hit=null;
+    const base=myL||sl;
+    if(!own&&base){for(const L of Ls.filter(L=>L>base)){for(const k of stKeys(s)){const v=levels[L][k]??levels[L]['rp_'+k];if(v!=null&&!lowSeat(v,L)){hit=mk(L,v,'id');hit.up=true;break;}}if(hit)break;}
+      if(hit){res.push(hit);return;}}
+    if(!own&&sl&&levels[sl]){const lv=levels[sl];
+      for(const k of stKeys(s))if(lv['rp_'+k]!=null){hit=mk(sl,lv['rp_'+k],'rp');break;}
+      if(!hit){const nks=nameKeys(s);if(nks.length&&!(nn[nks[0]]>1))for(const k of nks)if(lv['rp_'+k]!=null){hit=mk(sl,lv['rp_'+k],'rp');break;}}
+      if(hit){res.push(hit);return;}}
     for(const L of LL){for(const k of stKeys(s)){const v=levels[L][k];if(v!=null){hit=mk(L,v,'id');break;}}if(hit)break;}
     if(!hit){const nks=nameKeys(s);
       if(nks.length&&nn[nks[0]]>1)amb.push(s);
       else for(const L of LL){for(const k of nks){const v=levels[L][k];if(v!=null){hit=mk(L,v,'name');break;}}if(hit)break;}}
+    if(hit&&base&&hit.L>base)hit.up=true;
     if(hit&&((lvKey(s.level)&&hit.L<lvKey(s.level))||lowSeat(hit.seat,hit.L)))hit=null;/* حماية: لا رقم من فرقة أدنى أبدًا */
     hit?res.push(hit):miss.push(s);});
   const ids=new Set(res.map(h=>h.id)),others=new Set(S.students.filter(s=>!ids.has(s.id)&&clean(s.seat)).map(s=>clean(s.seat)));
@@ -1174,7 +1189,7 @@ function cloudMatch(levels,all){
   const per={};res.forEach(h=>{per[h.L]=(per[h.L]||0)+1;});
   /* أرقام خاطئة موجودة فعلاً: رقم الطالب الحالي = رقمه في فرقة أدنى من فرقته. تُستبدل لو وُجد الصحيح، وتُمسح لو لم يوجد */
   const got=new Set(res.map(h=>h.id)),wrong=[];
-  S.students.forEach(s=>{const sl=lvKey(s.level);const cur=clean(s.seat);if(!sl||!cur)return;
+  S.students.forEach(s=>{const sl=lvKey(s.level);const cur=clean(s.seat);if(!sl||!cur||isMan(s)||res.some(h=>h.id===s.id&&h.by==='rp'))return;
     const ks=stKeys(s).concat(nameKeys(s));
     if(lowSeat(cur,sl))wrong.push({id:s.id,name:s.name,cur,L:+cur[0],sl,fixed:got.has(s.id)});
     else for(const L of Object.keys(levels).map(Number)){if(L>=sl)continue;
@@ -1188,7 +1203,7 @@ function cloudCard(){
     <div class="grid2"><div class="field"><label for="cKey">مفتاح الدورة (تلقائي: ${esc(autoTerm())})</label><input id="cKey" type="text" dir="ltr" data-in="cKey" value="${esc(c.cloudKey||'')}" placeholder="${esc(autoTerm())}"></div>
       <div class="field"><label>مستوى هذا الكشف</label><div class="muted" style="padding-top:8px">${lvKey(S.cfg.level)?'المستوى '+lvKey(S.cfg.level):'<b style="color:var(--danger)">غير محدد — اكتب المستوى في إعدادات الكشف</b>'}</div></div></div>
     <label class="chk"><input type="checkbox" data-ch="cAuto" ${c.cloud!==false?'checked':''}>نشر أرقام المستجدين تلقائياً بعد "ترقيم الآن"، وجلب أرقام من سبق ترقيمهم تلقائياً بعد استيراد الطلاب، ووضع رقم المحمل مباشرة متى نُشر رقمه كمستجد</label>
-    <div class="row-gap"><button class="btn" data-act="cloudPublish" ${pub?'':'disabled'}>${ico('upload')}نشر أرقام المستجدين (${pub})</button>
+    <div class="row-gap"><button class="btn primary" data-act="rpOpen">${ico('hash')}كتابة أرقام الباقين للإعادة (${S.students.filter(x=>stRank(x)===1).length})</button><button class="btn" data-act="cloudPublish" ${pub?'':'disabled'}>${ico('upload')}نشر أرقام المستجدين (${pub})</button>
       <button class="btn primary" data-act="cloudImport" ${nonNew?'':'disabled'}>${ico('download')}استيراد أرقام الجلوس للمحملين (${nonNew})</button>
       <button class="btn" data-act="cloudRestore">${ico('download')}استرجاع أرقام سبق ترقيمها</button>
       <button class="btn danger" data-act="cloudClean">${ico('trash')}تنظيف القاعدة</button>
@@ -1207,12 +1222,12 @@ ACT.cloudImport=()=>cloudImport(false);
    لا يلمس من لديه رقم أصلاً. صامت عند الفشل. manual=true للزر اليدوي (يعرض رسالة حتى لو لا شيء). */
 async function cloudAutoFill(manual){
   if(_cbusy)return;if(!manual&&S.seat.cloud===false)return;
-  if(!S.students.some(s=>!clean(s.seat)&&stRank(s)<=3)){if(manual)toast('كل الطلاب لديهم أرقام جلوس بالفعل');return;}
+  if(!S.students.some(s=>nnIsRepeat(s)||(!clean(s.seat)&&stRank(s)===0))){if(manual)toast('كل الطلاب لديهم أرقام جلوس بالفعل');return;}
   _cbusy=true;
-  try{const m=cloudMatch(await cloudFetch(true),true),todo=m.res.filter(h=>!h.cur);
+  try{const m=cloudMatch(await cloudFetch(true),true),rpm=new Map(S.students.map(s=>[s.id,s])),todo=m.res.filter(h=>!h.cur||(h.by==='rp'&&!rpPending(rpm.get(h.id))&&(h.cur!==h.seat||rpm.get(h.id).rs!==h.seat))||(h.up&&isMan(rpm.get(h.id))&&h.cur!==h.seat));
     if(!todo.length){if(manual)toast('لا توجد أرقام سابقة مطابقة لهؤلاء الطلاب في هذه الدورة ('+cloudTerm()+')');return;}
     const by=new Map(S.students.map(s=>[s.id,s]));let n=0,nb=0;
-    mutate(()=>{todo.forEach(h=>{const s=by.get(h.id);if(s&&!clean(s.seat)){s.seat=h.seat;n++;if(h.by==='name')nb++;}});},null);
+    mutate(()=>{todo.forEach(h=>{const s=by.get(h.id);if(s&&(!clean(s.seat)||h.by==='rp'||h.up)){if(h.up&&s.rs)rpSet(s,'');s.seat=h.seat;if(h.by==='rp')s.rs=h.seat;n++;if(h.by==='name')nb++;}});},null);
     toast(`☁ تم جلب ${n} رقم جلوس تلقائياً من ترقيم سابق`+(nb?` (منها ${nb} بالاسم، راجعها)`:''),{undo:true});}
   catch(e){if(manual)cloudErr(e);}finally{_cbusy=false;}}
 ACT.cloudRestore=()=>cloudAutoFill(true);
@@ -1235,10 +1250,10 @@ async function cloudFillNonNew(o={}){
   if(!allowed.size)return 0;
   _cbusy=true;let n=0;
   try{
-    const m=cloudMatch(await cloudFetch(true)),todo=m.res.filter(h=>allowed.has(h.id)&&clean(h.cur)!==clean(h.seat));
+    const m=cloudMatch(await cloudFetch(true)),by0=new Map(S.students.map(s=>[s.id,s])),todo=m.res.filter(h=>allowed.has(h.id)&&clean(h.cur)!==clean(h.seat)&&!rpPending(by0.get(h.id)));
     if(!todo.length)return 0;
     const before=dupInfo().seatBad.size,by=new Map(S.students.map(s=>[s.id,s]));let nb=0;
-    mutate(()=>{todo.forEach(h=>{const s=by.get(h.id);if(s){s.seat=h.seat;n++;if(h.by==='name')nb++;}});},null);
+    mutate(()=>{todo.forEach(h=>{const s=by.get(h.id);if(s){s.seat=h.seat;if(h.by==='rp')s.rs=h.seat;n++;if(h.by==='name')nb++;}});},null);
     const dup=Math.max(0,dupInfo().seatBad.size-before);
     toast(`☁ تم وضع رقم الجلوس المستجد لـ ${n} من المحملين تلقائياً`+(nb?` (منها ${nb} بالاسم، راجعها)`:'')+(dup?` — تنبيه: ${dup} رقم مكرر`:''),{undo:true,ms:7000});}
   catch(e){/* صامت: لا يؤثر على الترقيم المحلي */}
@@ -1291,7 +1306,7 @@ async function cloudImport(auto){
 ACT.cloudApply=()=>{const m=S.ui.cloud;if(!m)return;let n=0,nb=0;const over=S.ui.cloudOver!==false,useName=S.ui.cloudName!==false;
   let nc=0;mutate(()=>{const by=new Map(S.students.map(s=>[s.id,s]));
     (m.wrong||[]).forEach(w=>{const s=by.get(w.id);if(s&&clean(s.seat)===w.cur){s.seat='';nc++;}});
-    m.res.forEach(h=>{if(h.by==='name'&&!useName)return;const s=by.get(h.id);if(s&&lvKey(s.level)&&h.L<lvKey(s.level))return;if(s&&(over||!clean(s.seat)||(m.wrong||[]).some(w=>w.id===h.id))){s.seat=h.seat;n++;if(h.by==='name')nb++;}});},null);
+    m.res.forEach(h=>{if(h.by==='name'&&!useName)return;const s=by.get(h.id);if(s&&lvKey(s.level)&&h.L<lvKey(s.level))return;if(s&&(over||!clean(s.seat)||(m.wrong||[]).some(w=>w.id===h.id))){s.seat=h.seat;if(h.by==='rp')s.rs=h.seat;n++;if(h.by==='name')nb++;}});},null);
   closeModal();toast(`تم استيراد ${n} رقم جلوس للمحملين`+(nb?` (منها ${nb} بالاسم)`:'')+(nc?` — ومسح ${nc} رقمًا خاطئًا من فرقة أدنى`:''),{undo:true});};
 function cloudErr(e){const perm=e&&(e.code===401||e.code===403);
   openModal(cloudHead('تعذر الاتصال')+`<div class="body" style="display:grid;gap:10px">${perm
@@ -1341,6 +1356,143 @@ ACT.cloudDoClean=async()=>{const sel=[...(S.ui.cleanSel||[])];if(!sel.length)ret
   try{for(const t of sel)await fb('seats/'+t,{method:'DELETE',q:'?print=silent'});
     S.seat.pubSig='';save();closeModal();toast(`☁ تم حذف ${sel.length} دورة من القاعدة`);}
   catch(e){cloudErr(e);}};
+
+/* ============ أرقام الباقين للإعادة (كتابة يدوية + حفظ سحابي + استيراد تلقائي) ============
+   تُحفظ في نفس القاعدة: seats/{الدورة}/L{المستوى}/rp_{الكود|الرقم القومي|الاسم} = رقم الجلوس
+   - رقم كُتب يدوياً له الأولوية على أي مصدر آخر، ومحمي من "ترقيم الآن".
+   - بدون إنترنت: التعديل يدخل طابور محلي ويُرفع تلقائياً عند عودة الاتصال. */
+const RPQ_KEY='rp_queue_v1';
+const rpQ=()=>{try{return JSON.parse(localStorage.getItem(RPQ_KEY))||{};}catch(e){return{};}};
+let _rpMem=rpQ(),_rpTimer=null,_rpBusy=false;
+const rpStore=()=>{try{localStorage.setItem(RPQ_KEY,JSON.stringify(_rpMem));}catch(e){}};
+const rpLevel=s=>lvKey(s.level)||lvKey(S.cfg.level);
+const isMan=s=>nnIsRepeat(s)&&!!clean(s.rs)&&clean(s.rs)===clean(s.seat);
+const rpKeys=s=>{const nk=nameKeys(s)[0],dupName=nk&&S.students.filter(x=>nameKeys(x)[0]===nk).length>1;
+  return stKeys(s).concat(nk&&!dupName?[nk]:[]).map(k=>'rp_'+k);};
+const rpPaths=s=>{const L=rpLevel(s);return L?rpKeys(s).map(k=>`${cloudTerm()}/L${L}/${k}`):[];};
+const rpPending=s=>rpPaths(s).some(p=>p in _rpMem);
+/* يضيف للطابور. val فارغ = حذف من القاعدة. يرجع false لو المستوى أو هوية الطالب غير معروفة */
+function rpEnqueue(s,val){const ps=rpPaths(s);if(!ps.length)return false;
+  ps.forEach(p=>{_rpMem[p]=val||null;});rpStore();clearTimeout(_rpTimer);_rpTimer=setTimeout(()=>rpFlush(),700);return true;}
+async function rpFlush(){
+  if(_rpBusy)return false;const snap={..._rpMem};if(!Object.keys(snap).length)return true;
+  _rpBusy=true;let ok=true;
+  try{const g={};Object.entries(snap).forEach(([p,v])=>{const i=p.lastIndexOf('/');(g[p.slice(0,i)]=g[p.slice(0,i)]||{})[p.slice(i+1)]=v;});
+    for(const [path,body] of Object.entries(g)){await fb('seats/'+path,{method:'PATCH',body,q:'?print=silent'});
+      Object.entries(body).forEach(([k,v])=>{if(_rpMem[path+'/'+k]===v)delete _rpMem[path+'/'+k];});rpStore();}}
+  catch(e){ok=false;rpFlush.err=e;}
+  finally{_rpBusy=false;}
+  rpMarks();
+  if(ok&&Object.keys(_rpMem).length)return rpFlush();
+  return ok;}
+window.addEventListener('online',()=>rpFlush());
+/* تعديل رقم طالب غير مستجد يدوياً */
+function rpSet(s,val){if(!nnIsRepeat(s))return true;
+  if(val){s.rs=val;return rpEnqueue(s,val);}
+  if(s.rs){delete s.rs;rpEnqueue(s,null);}return true;}
+/* بعد التراجع/الإعادة: مزامنة القاعدة مع ما رجع على الشاشة */
+function rpReconcile(before){const now=new Map(S.students.map(s=>[s.id,s]));
+  before.forEach(o=>{const s=now.get(o.id);if(!s)return;const a=clean(o.rs),b=clean(s.rs);
+    if(a!==b)rpEnqueue(s,isMan(s)?b:null);});}
+const rpMark=s=>!isMan(s)?'':rpPending(s)?'<span class="rpm wait" title="في انتظار الرفع للقاعدة">…</span>':'<span class="rpm" title="محفوظ في القاعدة (رقم يدوي للباقين)">✓</span>';
+function rpMarks(){document.querySelectorAll('tr[data-id] .rpslot').forEach(el=>{const s=S.students.find(x=>x.id===el.closest('tr').dataset.id);if(s)el.innerHTML=rpMark(s);});}
+
+/* ---------- النافذة الذكية ---------- */
+const rpList=()=>S.students.filter(s=>stRank(s)===1).concat(S.ui.rpAll?S.students.filter(s=>{const r=stRank(s);return r===2||r===3;}):[]);
+const rpNum=v=>toWest(clean(v)).replace(/\s/g,'');
+function rpOpen(){
+  S.ui.modal=null;const list=rpList(),other=S.students.filter(s=>{const r=stRank(s);return r===2||r===3;}).length,L=lvKey(S.cfg.level);
+  S.ui.rpUp=new Map();S.ui.rp=new Map(list.map(s=>[s.id,clean(s.seat)]));
+  openModal(`<header><h2>أرقام جلوس الباقين للإعادة</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
+  <div class="body rpbox">
+    ${L?'':`<div class="alert warn">${ico('warn')}<span>حدد الفرقة أولاً: <select data-ch="rpLevel"><option value="">—</option>${['الأول','الثاني','الثالث','الرابع','الخامس','السادس'].map(x=>`<option>${x}</option>`).join('')}</select></span></div>`}
+    ${other?`<label class="chk"><input type="checkbox" data-ch="rpAll" ${S.ui.rpAll?'checked':''}>إظهار طلاب الفرصة الأولى ومن الخارج أيضاً (${other})</label>`:''}
+    ${list.length?`<div class="rptools"><input id="rpStart" type="text" inputmode="numeric" dir="ltr" placeholder="أول رقم، مثال 30151"><button class="btn sm" data-act="rpFill">${ico('wand')}رقّم الفاضي بالتسلسل</button></div>
+    <details><summary>لصق ذكي من Excel أو واتساب، أو رفع ملف</summary>
+      <textarea id="rpPaste" rows="4" placeholder="كل طالب في سطر: الاسم أو الكود ثم الرقم، بأي ترتيب&#10;أو أرقام فقط فتتوزع بترتيب القائمة"></textarea>
+      <div class="rptools"><button class="btn sm primary" data-act="rpParse">وزّع الأرقام</button><button class="btn sm" data-act="rpFileBtn">${ico('upload')}من ملف Excel</button><input type="file" id="rpFile" data-ch="rpFile" accept=".xls,.xlsx,.csv" hidden></div></details>
+    <div id="rpReport"></div>
+    <div class="rprows">${list.map((s,i)=>`<label class="rprow" data-id="${s.id}"><span class="tnum muted">${i+1}</span><span class="nm">${esc(s.name)}<small class="muted">${esc([s.code,stRank(s)===1?'':stTag(s)].filter(Boolean).join(' · '))}</small></span><input class="tnum" dir="ltr" inputmode="numeric" data-in="rpVal" value="${esc(s.seat)}" aria-label="رقم جلوس ${esc(s.name)}"></label>`).join('')}</div>`
+    :`<div class="alert warn">${ico('warn')}<span>لا يوجد طلاب حالتهم «باقي». اكتب «باقي» في عمود الحالة من تبويب الطلاب.</span></div>`}
+  </div>
+  <footer><span class="muted small" id="rpStat"></span><span class="grow"></span><button class="btn" data-act="mclose">إلغاء</button><button class="btn primary" data-act="rpSave" ${list.length?'':'disabled'}>${ico('save')}حفظ في القاعدة</button></footer>`);
+  S.ui.modal=null;rpCheck();const first=[...document.querySelectorAll('.rprow input')].find(x=>!x.value);if(first)first.focus();rpLockUpper();}
+const rpInputs=()=>[...document.querySelectorAll('.rprow input')];
+const rpPut=(inp,v)=>{if(inp.readOnly)return;inp.value=v;S.ui.rp.set(inp.closest('.rprow').dataset.id,v);};
+/* من له رقم منشور من فرقة أعلى: يظهر رقمه مقفولاً ولا يدخل في الحفظ اليدوي */
+async function rpLockUpper(){
+  const btn=$('[data-act=rpSave]'),mine=S.ui.rp;if(!btn||!rpInputs().length)return;btn.disabled=true;
+  try{const up=new Map(cloudMatch(await cloudFetch(true)).res.filter(h=>h.up).map(h=>[h.id,h]));
+    if(S.ui.rp!==mine)return;S.ui.rpUp=up;
+    rpInputs().forEach(i=>{const row=i.closest('.rprow'),h=up.get(row.dataset.id);if(!h)return;
+      i.value=h.seat;i.readOnly=true;i.tabIndex=-1;S.ui.rp.delete(h.id);
+      row.querySelector('small').textContent=`من الفرقة ${h.L} — رقمه جاهز`+(h.by==='name'?' (بالاسم، راجعه)':'');row.classList.add('up');});
+    rpCheck();const f=rpInputs().find(x=>!x.value);if(f)f.focus();}
+  catch(e){const r=$('#rpReport');if(r)r.innerHTML=`<div class="alert warn">${ico('warn')}<span>تعذر الاتصال: لا يمكن معرفة من له رقم من فرقة أعلى الآن.</span></div>`;}
+  finally{btn.disabled=false;}}
+/* فحص لحظي: تكرار داخل الكشف + رقم يبدو من فرقة أدنى */
+function rpCheck(){const inps=rpInputs(),mine=new Set(inps.map(i=>i.closest('.rprow').dataset.id)),count={};
+  S.students.forEach(s=>{if(!mine.has(s.id)&&clean(s.seat))count[clean(s.seat)]=(count[clean(s.seat)]||0)+1;});
+  inps.forEach(i=>{const v=rpNum(i.value);if(v)count[v]=(count[v]||0)+1;});
+  let n=0,d=0,low=0;const by=new Map(S.students.map(s=>[s.id,s]));
+  inps.forEach(i=>{const v=rpNum(i.value),s=by.get(i.closest('.rprow').dataset.id),dup=!!v&&count[v]>1,lw=!!v&&lowSeat(v,rpLevel(s));
+    if(v)n++;if(dup)d++;if(lw)low++;i.classList.toggle('bad',dup);i.classList.toggle('low',lw&&!dup);});
+  const st=$('#rpStat');if(st)st.innerHTML=`<b>${n}</b> من ${inps.length}`+(d?` · <b style="color:var(--danger)">${d} مكرر</b>`:'')+(low?` · ${low} يبدو من فرقة أدنى`:'');
+  return{d,low};}
+/* يوزع صفوفاً (مصفوفة خلايا) على الطلاب بالكود / الرقم القومي / الاسم، أو بالترتيب لو أرقام فقط */
+function rpApplyRows(rows){
+  const inps=rpInputs(),by=new Map(S.students.map(s=>[s.id,s]));
+  const items=inps.map(i=>{const s=by.get(i.closest('.rprow').dataset.id);return{i,s,keys:stKeys(s),nm:nameCore(s.name),words:norm(s.name).split(' ')};});
+  let seatCol=-1,done=0,seq=0;const miss=[];
+  rows.forEach(cells=>{cells=cells.map(c=>toWest(clean(c))).filter((c,i,a)=>a.length>0);
+    const h=cells.findIndex(c=>/الجلوس/.test(c));if(h>=0){seatCol=h;return;}
+    if(!cells.some(Boolean))return;
+    let toks=cells.filter(Boolean);
+    if(toks.length===1&&!/^\S*\d+$/.test(toks[0])){const m=toks[0].match(/^(.*?)[\s:\-–=]+([A-Za-z]?\d+)$/)||toks[0].match(/^([A-Za-z]?\d+)[\s:\-–=.)]+(.*)$/);if(m)toks=[m[1],m[2]];}
+    else if(toks.length===1&&/\s/.test(toks[0]))toks=toks[0].split(/\s+/);
+    if(toks.length===1){if(/\d/.test(toks[0])){if(inps[seq]){rpPut(inps[seq++],rpNum(toks[0]));done++;}else miss.push(toks[0]);}return;}
+    let hit=items.find(x=>toks.some(t=>x.keys.includes(fbSafe(t))));
+    const nameTok=toks.filter(t=>/[ء-يa-z]{2,}/i.test(t)).sort((a,b)=>b.length-a.length)[0];
+    if(!hit&&nameTok){const q=nameCore(nameTok),w=norm(nameTok).split(' ');
+      let c=items.filter(x=>x.nm===q);
+      if(!c.length&&w.length>1)c=items.filter(x=>w.every(a=>x.words.includes(a)));
+      if(c.length===1)hit=c[0];}
+    let seat=seatCol>=0?clean(cells[seatCol]):'';
+    if(!seat){const nums=toks.filter(t=>/^[A-Za-z]?\d+$/.test(t)&&!(hit&&hit.keys.includes(fbSafe(t))));seat=nums[nums.length-1]||'';}
+    if(hit&&seat){rpPut(hit.i,rpNum(seat));done++;}else miss.push(toks.join(' '));});
+  rpCheck();
+  $('#rpReport').innerHTML=`<div class="alert ${miss.length?'warn':'ok'}">${ico(miss.length?'warn':'check')}<span>تم توزيع <b>${done}</b> رقم. راجعها ثم احفظ.${miss.length?`<br>لم يتعرف على ${miss.length}: ${miss.slice(0,8).map(esc).join(' ، ')}`:''}</span></div>`;}
+ACT.rpOpen=()=>rpOpen();
+CHG.rpAll=el=>{S.ui.rpAll=el.checked;rpOpen();};
+CHG.rpLevel=el=>{if(el.value){S.cfg.level=el.value;save();rpOpen();}};
+INP.rpVal=el=>{S.ui.rp.set(el.closest('.rprow').dataset.id,el.value);rpCheck();};
+ACT.rpFill=()=>{const st=rpNum($('#rpStart').value),m=st.match(/^(.*?)(\d+)$/);if(!m)return toast('اكتب أول رقم');
+  const used=new Set(S.students.filter(s=>!S.ui.rp.has(s.id)).map(s=>clean(s.seat)).concat(rpInputs().map(i=>rpNum(i.value))));
+  let n=+m[2];rpInputs().forEach(i=>{if(rpNum(i.value))return;while(used.has(m[1]+n))n++;rpPut(i,m[1]+n);n++;});rpCheck();};
+ACT.rpParse=()=>rpApplyRows($('#rpPaste').value.split(/\r?\n/).map(l=>l.split(/\t|\||,|،|;| {2,}/)));
+ACT.rpFileBtn=()=>$('#rpFile').click();
+CHG.rpFile=async el=>{const f=el.files[0];if(!f)return;el.value='';
+  try{const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});rpApplyRows(wb.SheetNames.flatMap(n=>sheetRows(wb.Sheets[n]).map(r=>r.map(cellText))));}
+  catch(e){toast('تعذر قراءة الملف');}};
+document.addEventListener('keydown',e=>{if(!e.target.matches||!e.target.matches('.rprow input'))return;
+  const k=e.key;if(k!=='Enter'&&k!=='ArrowDown'&&k!=='ArrowUp')return;e.preventDefault();
+  const a=rpInputs(),i=a.indexOf(e.target),next=a[i+(k==='ArrowUp'?-1:1)];
+  /* Enter على رقم: يقترح التالي تلقائياً لو الخانة التالية فاضية */
+  if(k==='Enter'&&next&&!next.value){const m=rpNum(e.target.value).match(/^(.*?)(\d+)$/);if(m){rpPut(next,m[1]+(+m[2]+1));rpCheck();}}
+  if(next){next.focus();next.select();}});
+ACT.rpSave=async()=>{
+  if(!lvKey(S.cfg.level)&&rpList().some(s=>!lvKey(s.level)))return toast('حدد الفرقة أولاً');
+  const{d,low}=rpCheck();
+  if((d||low)&&!confirm((d?`يوجد ${d} رقم مكرر. `:'')+(low?`يوجد ${low} رقم يبدو من فرقة أدنى. `:'')+'حفظ على أي حال؟'))return;
+  let n=0,noid=0;
+  mutate(()=>{const by=new Map(S.students.map(s=>[s.id,s]));
+    S.ui.rp.forEach((raw,id)=>{const s=by.get(id),v=rpNum(raw);if(!s||(!v&&!clean(s.seat)&&!s.rs))return;
+      s.seat=v;if(!rpSet(s,v))noid++;else if(v)n++;});
+    S.ui.rpUp.forEach(h=>{const s=by.get(h.id);if(s){if(s.rs)rpSet(s,'');s.seat=h.seat;}});},null);
+  closeModal();
+  clearTimeout(_rpTimer);const ok=await rpFlush();rpMarks();
+  toast((ok&&!Object.keys(_rpMem).length?`☁ تم حفظ ${n} رقم في القاعدة`:`تم حفظ ${n} رقم على الجهاز، وسيُرفع تلقائياً عند توفر الاتصال`)+(noid?` — ${noid} طالب بلا فرقة أو هوية`:''),{ms:7000});
+  if(!ok&&rpFlush.err&&(rpFlush.err.code===401||rpFlush.err.code===403))cloudErr(rpFlush.err);};
 
 /* ============ SHEETS: settings + engine ============ */
 const MM=96/25.4;
@@ -1818,7 +1970,7 @@ ACT.exportXlsx=async()=>{try{await exportExcel();}catch(e){console.error(e);toas
 $('#fileIn').addEventListener('change',e=>{handleFiles(e.target.files);e.target.value='';});
 window.addEventListener('dragover',e=>e.preventDefault());
 window.addEventListener('drop',e=>{if(!e.target.closest('#drop')){e.preventDefault();if(e.dataTransfer&&e.dataTransfer.files.length)handleFiles(e.dataTransfer.files);}});
-load();if(S.ui.wasLoaded)S.ui.tab='students';applyPageStyle();render();nnKick('init',true);
+load();if(S.ui.wasLoaded)S.ui.tab='students';applyPageStyle();render();rpFlush();if(S.students.some(nnIsRepeat))cloudAutoFill();nnKick('init',true);
 
 
 </script>
