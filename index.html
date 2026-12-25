@@ -713,9 +713,12 @@ function applyImport(){
   const base=imp.mode==='replace'?[]:S.students;
   let list=picked,removed=0;
   if(imp.dedupe){const r=dedupeList(picked,base);list=r.out;removed=r.removed;}
-  list=list.map(s=>({id:s.id,name:s.name,code:s.code||'',nid:s.nid||'',seat:s.seat||'',level:s.level||'',status:s.status||s.cls||'',cls:s.cls||'',program:s.program||'',note:s.note||'',cid:null}));
+  const en=new Map();picked.forEach(s=>{if(s.course)crsKeys(s).forEach(k=>{if(!en.has(k))en.set(k,new Set());en.get(k).add(s.course);});});
+  const crsOf=s=>{const r=new Set(s.crs||[]);crsKeys(s).forEach(k=>(en.get(k)||[]).forEach(x=>r.add(x)));return[...r];};
+  list=list.map(s=>({crs:crsOf(s),id:s.id,name:s.name,code:s.code||'',nid:s.nid||'',seat:s.seat||'',level:s.level||'',status:s.status||s.cls||'',cls:s.cls||'',program:s.program||'',note:s.note||'',cid:null}));
   list.sort((a,b)=>arCmp(a.name,b.name));
   pushUndo();
+  if(imp.mode!=='replace')S.students.forEach(s=>s.crs=crsOf(s));
   if(imp.mode==='replace'){S.students=list;S.committees=[];S.seat={...DEF_SEAT,per:{}};}
   else S.students=S.students.concat(list);
   if(imp.fill){
@@ -1573,6 +1576,12 @@ function coverHTML(g,no,total){
   return shell({place:g.name,title:TITLES.cover,count:n,body,no,total,noInfo:true});}
 
 function allGroups(){
+  const c=S.cfg,base=baseGroups();if(c.doc==='dir')return base;
+  const all=crsList(),sel=c.crs==='*'?all:all.includes(c.crs)?[c.crs]:null;
+  if(!sel||!sel.length)return base;
+  return sel.flatMap(x=>base.map(g=>({...g,crs:x,list:g.list.filter(s=>(s.crs||[]).includes(x))})).filter(g=>g.list.length));}
+function withCrs(g,fn){const c=S.cfg,old=c.subject;if(g&&g.crs)c.subject=g.crs;try{return fn();}finally{c.subject=old;}}
+function baseGroups(){
   const c=S.cfg;
   if(c.doc==='dir')return[{c:null,name:'',list:sortedStudents(S.students,'alpha'),dir:true}];
   if(!S.committees.length)return[{c:null,name:'',list:sheetSorted(S.students)}];
@@ -1611,19 +1620,91 @@ function cardHTML(s,g,sc){const c=S.cfg;const place=commName(s)||(g&&g.name)||''
    ${foot.length?`<div class="cft">${foot.map(f=>`<div><small>${f[0]}</small><b>${f[1]}</b></div>`).join('')}</div>`:''}
    ${c.cShowInfo&&info.length?`<div class="cinfo">${info.map(esc).join('<em>•</em>')}</div>`:''}
   </div></div>`;}
+/* ============ مقررات الطلاب ============ */
+function crsKeys(s){const k=[];if(clean(s.code))k.push('c:'+toWest(clean(s.code)));else if(clean(s.name))k.push('n:'+norm(s.name));return k;}
+function crsList(){return[...new Set(S.students.flatMap(s=>s.crs||[]))].sort(arCmp);}
+function crsBar(){const l=crsList(),v=S.cfg.crs;
+  return(l.length?`<select data-ch="crsSel" aria-label="المقرر" style="width:auto;max-width:220px"><option value="">كل الطلاب (بدون فلترة)</option><option value="*" ${v==='*'?'selected':''}>كل المقررات، كل مقرر بكشوفه</option>${l.map(x=>`<option ${v===x?'selected':''} value="${esc(x)}">${esc(x)}</option>`).join('')}</select>`:'')+
+  `<button class="btn sm primary" data-act="crsOpen">${ico('grid')}مقررات الطلاب</button>`;}
+CHG.crsSel=el=>{S.cfg.crs=el.value;save();render();};
+function crsOpen(){const l=crsList(),cm=S.committees,none=S.students.filter(s=>!(s.crs||[]).length);
+  const cell='style="border:1px solid #8886;padding:4px 8px;text-align:center"';
+  const rows=l.map(x=>{const m=S.students.filter(s=>(s.crs||[]).includes(x));return`<tr><td ${cell}>${esc(x)}</td>${cm.map(k=>`<td ${cell}>${m.filter(s=>s.cid===k.id).length||'–'}</td>`).join('')}<td ${cell}><b>${m.length}</b></td><td ${cell}><button class="btn ghost sm" data-act="crsDel" data-c="${esc(x)}" aria-label="حذف المقرر">${ico('trash')}</button></td></tr>`;}).join('');
+  openModal(`<header><h2>مقررات الطلاب</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
+  <div class="body" style="display:grid;gap:12px">
+  ${l.length?`<div style="overflow:auto"><table style="border-collapse:collapse;width:100%"><tr><th ${cell}>المقرر</th>${cm.map(k=>`<th ${cell}>${esc(k.name)}</th>`).join('')}<th ${cell}>الإجمالي</th><th ${cell}></th></tr>${rows}</table></div>`:'<p>لسه مفيش مقررات مربوطة بالطلاب. اربطها من الملفات أو الصق قائمة.</p>'}
+  ${none.length?`<details><summary>${ico('warn')} طلاب بدون أي مقرر: ${none.length} (مش هيظهروا في كشوف المقررات)</summary><p>${none.map(s=>esc(s.name)).join('، ')}</p></details>`:''}
+  <b>الأسهل: ملف لكل مقرر، واسم الملف هو اسم المقرر</b>
+  <span>مثال: «تشريح.xlsx». اختار كل الملفات مرة واحدة. اللجان وأرقام الجلوس مش هتتغير.</span>
+  <label class="btn primary">رفع ملفات المقررات<input type="file" multiple accept=".xls,.xlsx,.csv" data-ch="crsFiles" hidden></label>
+  <b>أو من غير ملفات: اكتب أسماء المقررات</b>
+  <span>اكتب أسماء المقررات (سطر لكل مقرر). المستجدين هيتسجلوا فيها كلهم، وبعدها علّم للباقين والفرصة.</span>
+  <textarea id="crsNew" rows="4" placeholder="تشريح&#10;فيزياء الأشعة"></textarea>
+  <div class="row-gap"><button class="btn primary" data-act="crsAdd">إضافة المقررات</button>${l.length?'<button class="btn" data-act="crsMatrix">جدول علامات الباقين والفرصة</button>':''}</div>
+  <button class="btn" data-act="crsLink">ربط تلقائي من ملفات المقررات المحمّلة</button>
+  <b>أو أضف / عدّل مقرر بلصق قائمة</b>
+  <input id="crsName" type="text" list="crsNames" placeholder="اسم المقرر"><datalist id="crsNames">${l.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+  <select id="crsMode"><option value="in">القائمة دي هي اللي عليها المقرر</option><option value="out">القائمة دي مش عليها المقرر (الباقي كله عليه)</option></select>
+  <textarea id="crsText" rows="5" placeholder="سطر لكل طالب: الكود أو الاسم"></textarea>
+  <button class="btn primary" data-act="crsPaste">حفظ المقرر</button></div>`);}
+ACT.crsOpen=crsOpen;
+ACT.crsLink=()=>{const en=new Map();S.srcs.forEach(src=>{if(src.kind==='A')src.courses.forEach(c=>{if(!en.has(c.name))en.set(c.name,new Set());c.students.forEach(x=>{en.get(c.name).add('n:'+norm(x.name));crsKeys(x).forEach(k=>en.get(c.name).add(k));});});});
+  if(!en.size)return toast('حمّل ملفات المقررات من تبويب البيانات (من غير ما تستورد) وارجع اضغط هنا',{ms:7000});
+  mutate(()=>S.students.forEach(s=>{const r=new Set((s.crs||[]).filter(x=>!en.has(x)));en.forEach((set,name)=>{if(crsKeys(s).some(k=>set.has(k)))r.add(name);});s.crs=[...r];}),'تم ربط '+en.size+' مقرر');crsOpen();};
+ACT.crsPaste=()=>{const name=clean($('#crsName').value),out=$('#crsMode').value==='out';
+  const lines=$('#crsText').value.split(/\n/).map(clean).filter(Boolean);
+  if(!name||!lines.length)return toast('اكتب اسم المقرر والقائمة');
+  const hit=new Set(),miss=[];lines.forEach(t=>{const code=toWest(t),n=norm(t);const m=S.students.filter(s=>toWest(clean(s.code))===code||norm(s.name)===n);if(m.length===1)hit.add(m[0].id);else miss.push(t);});
+  if(miss.length)return toast(`لم يتم الحفظ. ${miss.length} سطر غير مطابق أو متكرر، أولهم: ${miss[0]}`,{ms:9000});
+  mutate(()=>S.students.forEach(s=>{const r=new Set(s.crs||[]);if(hit.has(s.id)!==out)r.add(name);else r.delete(name);s.crs=[...r];}),'تم حفظ المقرر');crsOpen();};
+ACT.crsDel=el=>{const x=el.dataset.c;mutate(()=>S.students.forEach(s=>s.crs=(s.crs||[]).filter(y=>y!==x)),'تم حذف المقرر');crsOpen();};
+
+const crsSpecial=s=>{const r=stRank(s);return r>=1&&r<=3;};
+ACT.crsAdd=()=>{const old=crsList(),names=[...new Set($('#crsNew').value.split(/\n/).map(clean).filter(Boolean))].filter(x=>!old.includes(x));
+  if(!names.length)return toast('اكتب اسم مقرر جديد');
+  if(!S.students.some(s=>!crsSpecial(s)))return toast('مفيش طلاب مستجدين في القائمة');
+  mutate(()=>S.students.forEach(s=>{if(!crsSpecial(s))s.crs=[...new Set([...(s.crs||[]),...names])];}),'تمت إضافة '+names.length+' مقرر');crsMatrix();};
+function crsMatrix(){const l=crsList(),list=S.students.filter(crsSpecial).sort((a,b)=>arCmp(a.name,b.name));
+  const cell='style="border:1px solid #8886;padding:4px 6px;text-align:center"';
+  openModal(`<header><h2>الباقين والفرصة (${list.length})</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
+  <div class="body"><p>علّم المقررات اللي على كل طالب. الحفظ تلقائي.</p><div style="overflow:auto"><table style="border-collapse:collapse;width:100%"><tr><th ${cell}>الطالب</th>${l.map(x=>`<th ${cell}>${esc(x)}</th>`).join('')}</tr>
+  ${list.map(s=>`<tr><td ${cell}>${esc(s.name)}<br><small>${esc(s.status||'')} - ${esc(s.level||'')} - ${esc(s.code||'')}</small></td>${l.map(x=>`<td ${cell}><input type="checkbox" data-ch="crsTick" data-s="${s.id}" data-c="${esc(x)}" aria-label="${esc(s.name+' - '+x)}" ${(s.crs||[]).includes(x)?'checked':''}></td>`).join('')}</tr>`).join('')}</table></div></div>
+  <footer><span class="grow"></span><button class="btn primary" data-act="crsOpen">تم، اعرض الأعداد</button></footer>`);}
+ACT.crsMatrix=crsMatrix;
+CHG.crsTick=el=>{mutate(()=>{const s=S.students.find(x=>x.id===el.dataset.s),r=new Set(s.crs||[]);el.checked?r.add(el.dataset.c):r.delete(el.dataset.c);s.crs=[...r];},null,{noRender:true});};
+
+const crsFileName=f=>clean(f.replace(/\.[^.]+$/,'').replace(/_/g,' ').replace(/^\s*مقرر\s+/,'').replace(/\s*-\s*(برنامج|نظامي)\s*$/,''));
+CHG.crsFiles=async el=>{const files=[...el.files];el.value='';if(!files.length)return;
+  if(!S.students.length)return toast('استورد قائمة كل الطلاب الأول');
+  const byCode=new Map(),byNid=new Map(),byName=new Map();
+  const put=(m,k,v)=>{if(k)m.set(k,[...(m.get(k)||[]),v]);};
+  S.students.forEach(s=>{put(byCode,toWest(clean(s.code)),s);put(byNid,toWest(clean(s.nid)),s);put(byName,norm(s.name),s);});
+  const found=new Map(),report=[];
+  for(const f of files){try{const src=await readFile(f),rows=src.kind==='A'?src.courses.flatMap(c=>c.students):src.students||[],name=crsFileName(f.name);
+    const hit=found.get(name)||new Set(),miss=[];
+    rows.forEach(x=>{const code=toWest(clean(x.code)),nid=toWest(clean(x.nid));let m=byCode.get(code)||byNid.get(nid);
+      if(!m){const n=byName.get(norm(x.name))||[];if(n.length===1&&(!code||!clean(n[0].code)))m=n;}
+      m?m.forEach(s=>hit.add(s.id)):miss.push(x.name);});
+    if(hit.size)found.set(name,hit);
+    report.push({file:f.name,name,n:rows.length,ok:rows.length-miss.length,miss});}catch(err){report.push({file:f.name,name:'',n:0,ok:0,miss:[]});}}
+  if(found.size)mutate(()=>S.students.forEach(s=>{const r=new Set(s.crs||[]);found.forEach((ids,name)=>ids.has(s.id)?r.add(name):r.delete(name));s.crs=[...r];}),'تم ربط '+found.size+' مقرر');
+  openModal(`<header><h2>نتيجة رفع المقررات</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
+  <div class="body">${report.map(r=>`<p><b>${esc(r.name||r.file)}</b>: ${r.n?`اتطابق ${r.ok} من ${r.n}`:'معرفتش أقرا أسماء طلاب من الملف'}${r.miss.length?`<br>${ico('warn')} مش موجودين في قائمة الطلاب: ${r.miss.map(esc).join('، ')}`:''}</p>`).join('')}</div>
+  <footer><span class="grow"></span><button class="btn primary" data-act="crsOpen">عرض أعداد اللجان</button></footer>`);};
+
 function buildCardsHTML(){
   const c=S.cfg,land=c.orient==='landscape';let[cols,rows]=CARD_PRESETS[c.cardsPer]||[2,4];if(land)[cols,rows]=[rows,cols];
   const per=cols*rows;const pw=land?297:210,ph=land?210:297;const sc=Math.max(.5,Math.min((pw-12)/cols/99,(ph-12)/rows/84));
   const groups=allGroups();let out='';
   const flat=c.cardsBreak===false?[{g:null,list:groups.flatMap(g=>g.list.map(s=>({s,g})))}]:groups.map(g=>({g,list:g.list.map(s=>({s,g}))}));
-  const page=items=>`<section class="page cardspage"><div class="cgrid" style="grid-template-columns:repeat(${cols},1fr);grid-template-rows:repeat(${rows},1fr)">${items.map(i=>cardHTML(i.s,i.g,sc)).join('')}</div></section>`;
+  const page=items=>`<section class="page cardspage"><div class="cgrid" style="grid-template-columns:repeat(${cols},1fr);grid-template-rows:repeat(${rows},1fr)">${items.map(i=>withCrs(i.g,()=>cardHTML(i.s,i.g,sc))).join('')}</div></section>`;
   flat.forEach(x=>{for(let i=0;i<x.list.length;i+=per)out+=page(x.list.slice(i,i+per));});
   return out;}
 function buildPagesHTML(){
   if(S.cfg.doc==='cards'&&S.students.length)return buildCardsHTML();
   const c=S.cfg,doc=c.doc;const groups=allGroups();let out='';
   if(!S.students.length)return'';
-  groups.forEach(g=>{
+  groups.forEach(g=>withCrs(g,()=>{
     if(doc==='cover'){out+=coverHTML(g,1,1);return;}
     const cols=colsFor(doc,g.list);const n=g.list.length;
     const items=g.list.map((s,i)=>({t:'s',s,n:i+1,z:i%2===1}));
@@ -1632,7 +1713,7 @@ function buildPagesHTML(){
     const ntc=noticeFor(g.list);const H=probeHeight(doc,g.name,n,cols,ntc)-9.7-(doc==='grades'?2.5:0);
     const{pages,rowMm}=paginate(items,H,doc);
     const title=doc==='sign'?(clean(c.titleText)||'كشف توقيع الطلاب'):TITLES[doc];
-    pages.forEach((pg,i)=>{out+=shell({place:g.name,title,count:n,notice:ntc,body:tableHTML(cols,pg,rowMm,doc,n),no:i+1,total:pages.length});});});
+    pages.forEach((pg,i)=>{out+=shell({place:g.name,title,count:n,notice:ntc,body:tableHTML(cols,pg,rowMm,doc,n),no:i+1,total:pages.length});});}));
   return out;}
 function fitNames(root){
   $$('.cname',root).forEach(el=>{let fs=parseFloat(getComputedStyle(el).fontSize)*0.75;let g=0;while(el.scrollWidth>el.clientWidth+1&&fs>6&&g++<20){fs-=0.5;el.style.fontSize=fs+'pt';}});
@@ -1703,7 +1784,7 @@ function renderSheets(v){
    </div></details>
   </aside>
   <section style="min-width:0"><div class="pvbar"><div class="seg" role="group" aria-label="نوع الورقة">${DOCS.map(([k,l])=>`<button data-act="setcfg" data-k="doc" data-v="${k}" aria-pressed="${c.doc===k}">${l}</button>`).join('')}</div>
-    ${c.doc!=='dir'?csel:''}${NOTICE_DOCS.includes(c.doc)?`<button class="btn sm" data-act="toggleNotice">${c.showNotice?'إخفاء التنويه':'إظهار التنويه'}</button><button class="btn sm" data-act="toggleStNote">${c.showStNote?'إخفاء تنويه الطلبة':'إظهار تنويه الطلبة'}</button>`:''}<span class="grow"></span><span class="muted small" id="pvInfo"></span>
+    ${c.doc!=='dir'?csel+crsBar():''}${NOTICE_DOCS.includes(c.doc)?`<button class="btn sm" data-act="toggleNotice">${c.showNotice?'إخفاء التنويه':'إظهار التنويه'}</button><button class="btn sm" data-act="toggleStNote">${c.showStNote?'إخفاء تنويه الطلبة':'إظهار تنويه الطلبة'}</button>`:''}<span class="grow"></span><span class="muted small" id="pvInfo"></span>
     <button class="btn sm iconbtn" data-act="zoom" data-d="-1" aria-label="تصغير">−</button><span class="small tnum" id="zoomLbl" style="min-width:38px;text-align:center"></span><button class="btn sm iconbtn" data-act="zoom" data-d="1" aria-label="تكبير">+</button><button class="btn sm" data-act="zoom" data-d="0">ملاءمة</button>
     <button class="btn" data-act="exportXlsx">${ico('download')}Excel</button><button class="btn primary" data-act="print">${ico('print')}طباعة / PDF</button></div>
    <div class="pvwrap"><div class="pvzoom ${rootCls()}" id="pv"></div></div>
@@ -1956,8 +2037,8 @@ async function exportExcel(){
   const logo=c.showLogo?xLogo(wb):null;
   const groups=allGroups();
   groups.forEach((g,gi)=>{
-    const nm=safe(g.name||(c.doc==='dir'?'دليل الطلاب':'الكشف'),gi);
-    if(c.doc==='cover')xCover(wb,logo,g,nm,T);else xSheet(wb,logo,g,nm,T);});
+    const nm=safe([g.crs&&g.crs.slice(0,15),g.name].filter(Boolean).join(' - ')||(c.doc==='dir'?'دليل الطلاب':'الكشف'),gi);
+    withCrs(g,()=>{if(c.doc==='cover')xCover(wb,logo,g,nm,T);else xSheet(wb,logo,g,nm,T);});});
   xAll(wb,T,safe('كل الطلاب',99));
   const buf=await wb.xlsx.writeBuffer();
   const base=(DOCS.find(d=>d[0]===c.doc)||[0,'كشوف'])[1].replace(/\s+/g,'-');
