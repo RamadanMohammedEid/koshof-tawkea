@@ -1659,7 +1659,7 @@ ACT.crsPaste=()=>{const name=clean($('#crsName').value),out=$('#crsMode').value=
   mutate(()=>S.students.forEach(s=>{const r=new Set(s.crs||[]);if(hit.has(s.id)!==out)r.add(name);else r.delete(name);s.crs=[...r];}),'تم حفظ المقرر');crsOpen();};
 ACT.crsDel=el=>{const x=el.dataset.c;mutate(()=>S.students.forEach(s=>s.crs=(s.crs||[]).filter(y=>y!==x)),'تم حذف المقرر');crsOpen();};
 
-const crsSpecial=s=>{const r=stRank(s);return r>=1&&r<=3;};
+const crsSpecial=s=>{if(s.extra)return true;const r=stRank(s);return r>=1&&r<=3;};
 ACT.crsAdd=()=>{const old=crsList(),names=[...new Set($('#crsNew').value.split(/\n/).map(clean).filter(Boolean))].filter(x=>!old.includes(x));
   if(!names.length)return toast('اكتب اسم مقرر جديد');
   if(!S.students.some(s=>!crsSpecial(s)))return toast('مفيش طلاب مستجدين في القائمة');
@@ -1679,18 +1679,37 @@ CHG.crsFiles=async el=>{const files=[...el.files];el.value='';if(!files.length)r
   const byCode=new Map(),byNid=new Map(),byName=new Map();
   const put=(m,k,v)=>{if(k)m.set(k,[...(m.get(k)||[]),v]);};
   S.students.forEach(s=>{put(byCode,toWest(clean(s.code)),s);put(byNid,toWest(clean(s.nid)),s);put(byName,norm(s.name),s);});
-  const found=new Map(),report=[];
+  const found=new Map(),report=[],extra=new Map();
   for(const f of files){try{const src=await readFile(f),rows=src.kind==='A'?src.courses.flatMap(c=>c.students):src.students||[],name=crsFileName(f.name);
     const hit=found.get(name)||new Set(),miss=[];
     rows.forEach(x=>{const code=toWest(clean(x.code)),nid=toWest(clean(x.nid));let m=byCode.get(code)||byNid.get(nid);
       if(!m){const n=byName.get(norm(x.name))||[];if(n.length===1&&(!code||!clean(n[0].code)))m=n;}
-      m?m.forEach(s=>hit.add(s.id)):miss.push(x.name);});
-    if(hit.size)found.set(name,hit);
+      if(m)return m.forEach(s=>hit.add(s.id));
+      miss.push(x.name);const k=code||nid||norm(x.name);if(!k)return;
+      if(!extra.has(k))extra.set(k,{x,crs:new Set(),sim:byName.has(norm(x.name))});extra.get(k).crs.add(name);});
+    if(rows.length)found.set(name,hit);
     report.push({file:f.name,name,n:rows.length,ok:rows.length-miss.length,miss});}catch(err){report.push({file:f.name,name:'',n:0,ok:0,miss:[]});}}
   if(found.size)mutate(()=>S.students.forEach(s=>{const r=new Set(s.crs||[]);found.forEach((ids,name)=>ids.has(s.id)?r.add(name):r.delete(name));s.crs=[...r];}),'تم ربط '+found.size+' مقرر');
   openModal(`<header><h2>نتيجة رفع المقررات</h2><button class="btn ghost iconbtn" data-act="mclose" aria-label="إغلاق">${ico('x')}</button></header>
-  <div class="body">${report.map(r=>`<p><b>${esc(r.name||r.file)}</b>: ${r.n?`اتطابق ${r.ok} من ${r.n}`:'معرفتش أقرا أسماء طلاب من الملف'}${r.miss.length?`<br>${ico('warn')} مش موجودين في قائمة الطلاب: ${r.miss.map(esc).join('، ')}`:''}</p>`).join('')}</div>
+  <div class="body">${report.map(r=>`<p><b>${esc(r.name||r.file)}</b>: ${r.n?`اتطابق ${r.ok} من ${r.n}`:'معرفتش أقرا أسماء طلاب من الملف'}${r.miss.length?`<br>${ico('warn')} زيادة عن القائمة الأساسية: ${r.miss.length}`:''}</p>`).join('')}${extraHTML([...extra.values()])}</div>
   <footer><span class="grow"></span><button class="btn primary" data-act="crsOpen">عرض أعداد اللجان</button></footer>`);};
+let crsPending=[];
+function extraHTML(list){crsPending=list;if(!list.length)return'';
+  return`<hr><h3>محمّلين مش في القائمة الأساسية: ${list.length}</h3><p>كل طالب مكتوب مرة واحدة حتى لو محمّل في أكتر من مقرر. اللي اسمه موجود بالفعل بكود مختلف سايبه من غير علامة، راجعه الأول.</p>
+  <div style="max-height:240px;overflow:auto">${list.map((e,i)=>`<label style="display:block"><input type="checkbox" class="crsEx" value="${i}" ${e.sim?'':'checked'}> ${esc(e.x.name)} <small>${esc(e.x.code||'')} (${[...e.crs].map(esc).join('، ')})${e.sim?' - اسم مشابه موجود':''}</small></label>`).join('')}</div>
+  <select id="crsWhere"><option value="new">في لجنة محمّلين مستقلة</option><option value="fill">وزّعهم على اللجان الحالية (الأقل عدداً)</option></select>
+  <button class="btn primary" data-act="crsAddExtra">إضافتهم للجان والكشوف</button>`;}
+ACT.crsAddExtra=()=>{const pick=[...document.querySelectorAll('.crsEx:checked')].map(c=>crsPending[+c.value]);if(!pick.length)return toast('علّم طالب واحد على الأقل');
+  const where=$('#crsWhere').value;
+  mutate(()=>{const size=cid=>S.students.filter(s=>s.cid===cid).length,old=[...S.committees];
+    const cap=Math.max(1,...old.map(k=>size(k.id)));
+    let max=0,pre='',w=0;S.students.forEach(s=>{const m=toWest(clean(s.seat)).match(/^(.*?)(\d+)$/);if(m&&+m[2]>max){max=+m[2];pre=m[1];w=m[2].length;}});
+    let box=null,n=0;
+    pick.sort((a,b)=>arCmp(a.x.name,b.x.name)).forEach(e=>{let cid=null;
+      if(old.length&&where==='fill')cid=old.reduce((a,b)=>size(b.id)<size(a.id)?b:a).id;
+      else if(old.length){if(!box||size(box.id)>=cap){box={id:uid(),name:'لجنة محمّلين '+(++n),cap:null};S.committees.push(box);}cid=box.id;}
+      const x=e.x;S.students.push({id:uid(),name:x.name,code:x.code||'',nid:x.nid||'',seat:max?pre+String(++max).padStart(w,'0'):'',level:x.level||'',status:x.status||'محمل',program:x.program||'',note:'محمل',extra:true,crs:[...e.crs],cid});});
+  },'تمت إضافة '+pick.length+' محمّل');crsOpen();};
 
 function buildCardsHTML(){
   const c=S.cfg,land=c.orient==='landscape';let[cols,rows]=CARD_PRESETS[c.cardsPer]||[2,4];if(land)[cols,rows]=[rows,cols];
