@@ -1641,6 +1641,7 @@ function crsOpen(){const l=crsList(),cm=S.committees,none=S.students.filter(s=>!
   <span>اكتب أسماء المقررات (سطر لكل مقرر). المستجدين هيتسجلوا فيها كلهم، وبعدها علّم للباقين والفرصة.</span>
   <textarea id="crsNew" rows="4" placeholder="تشريح&#10;فيزياء الأشعة"></textarea>
   <div class="row-gap"><button class="btn primary" data-act="crsAdd">إضافة المقررات</button>${l.length?'<button class="btn" data-act="crsMatrix">جدول علامات الباقين والفرصة</button>':''}</div>
+  ${S.students.some(s=>s.extra&&!clean(s.seat))?`<div>${ico('warn')} محمّلين لسه من غير رقم جلوس: ${S.students.filter(s=>s.extra&&!clean(s.seat)).map(s=>esc(s.name)).join('، ')}<br><button class="btn primary sm" data-act="crsSeats">جلب أرقامهم من قاعدة البيانات</button></div>`:''}
   <button class="btn" data-act="crsLink">ربط تلقائي من ملفات المقررات المحمّلة</button>
   <b>أو أضف / عدّل مقرر بلصق قائمة</b>
   <input id="crsName" type="text" list="crsNames" placeholder="اسم المقرر"><datalist id="crsNames">${l.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
@@ -1699,17 +1700,20 @@ function extraHTML(list){crsPending=list;if(!list.length)return'';
   <div style="max-height:240px;overflow:auto">${list.map((e,i)=>`<label style="display:block"><input type="checkbox" class="crsEx" value="${i}" ${e.sim?'':'checked'}> ${esc(e.x.name)} <small>${esc(e.x.code||'')} (${[...e.crs].map(esc).join('، ')})${e.sim?' - اسم مشابه موجود':''}</small></label>`).join('')}</div>
   <select id="crsWhere"><option value="new">في لجنة محمّلين مستقلة</option><option value="fill">وزّعهم على اللجان الحالية (الأقل عدداً)</option></select>
   <button class="btn primary" data-act="crsAddExtra">إضافتهم للجان والكشوف</button>`;}
-ACT.crsAddExtra=()=>{const pick=[...document.querySelectorAll('.crsEx:checked')].map(c=>crsPending[+c.value]);if(!pick.length)return toast('علّم طالب واحد على الأقل');
+ACT.crsAddExtra=async()=>{const pick=[...document.querySelectorAll('.crsEx:checked')].map(c=>crsPending[+c.value]);if(!pick.length)return toast('علّم طالب واحد على الأقل');
   const where=$('#crsWhere').value;
   mutate(()=>{const size=cid=>S.students.filter(s=>s.cid===cid).length,old=[...S.committees];
     const cap=Math.max(1,...old.map(k=>size(k.id)));
-    let max=0,pre='',w=0;S.students.forEach(s=>{const m=toWest(clean(s.seat)).match(/^(.*?)(\d+)$/);if(m&&+m[2]>max){max=+m[2];pre=m[1];w=m[2].length;}});
     let box=null,n=0;
     pick.sort((a,b)=>arCmp(a.x.name,b.x.name)).forEach(e=>{let cid=null;
       if(old.length&&where==='fill')cid=old.reduce((a,b)=>size(b.id)<size(a.id)?b:a).id;
       else if(old.length){if(!box||size(box.id)>=cap){box={id:uid(),name:'لجنة محمّلين '+(++n),cap:null};S.committees.push(box);}cid=box.id;}
-      const x=e.x;S.students.push({id:uid(),name:x.name,code:x.code||'',nid:x.nid||'',seat:max?pre+String(++max).padStart(w,'0'):'',level:x.level||'',status:x.status||'محمل',program:x.program||'',note:'محمل',extra:true,crs:[...e.crs],cid});});
-  },'تمت إضافة '+pick.length+' محمّل');crsOpen();};
+      const x=e.x;S.students.push({id:uid(),name:x.name,code:x.code||'',nid:x.nid||'',seat:'',level:x.level||'',status:nnIsRepeat(x)?x.status:'باقي للاعادة',program:x.program||'',note:'محمل',extra:true,crs:[...e.crs],cid});});
+  },'تمت إضافة '+pick.length+' محمّل');await crsSeats();};
+async function crsSeats(){const need=()=>S.students.filter(s=>s.extra&&!clean(s.seat));
+  if(need().length){toast('جارٍ جلب أرقام جلوس المحمّلين من قاعدة البيانات…');await cloudFillNonNew();}
+  crsOpen();}
+ACT.crsSeats=crsSeats;
 
 function buildCardsHTML(){
   const c=S.cfg,land=c.orient==='landscape';let[cols,rows]=CARD_PRESETS[c.cardsPer]||[2,4];if(land)[cols,rows]=[rows,cols];
